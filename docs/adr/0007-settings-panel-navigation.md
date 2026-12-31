@@ -1,22 +1,22 @@
-# ADR-0007 — Settings panel terpadu (ala DMS)
+# ADR-0007 — Integrated Settings panel (DMS style)
 
 Status: Accepted (2026-12-31)
 
-## Konteks
-DMS memiliki panel Settings lengkap yang jadi alat utama pemilik mengatur tampilan/behavior shell. Darth Shell harus punya paritas: semua opsi bisa diubah dari UI, bukan hanya dengan menyunting file.
+## Context
+DMS has a complete Settings panel that is the owner's main tool for configuring shell appearance/behavior. Darth Shell must have parity: every option can be changed from the UI, not only by editing files.
 
-## Keputusan
-- Settings adalah **surface layer-shell overlay di dalam proses yang sama** (bukan aplikasi terpisah), dibuka `Super+,` atau `darth settings`.
-- Tata letak: window terpusat 1180×740; **sidebar 11 kategori** (Appearance, Bar, Dashboard, Dock, Notifications, Launcher, OSD & Media, Lock screen, Shortcuts, Services, About) + **search Ctrl+K**; konten ber-scroll; footer "Changes apply live" + "Reset section" + "Done".
-- **Satu sumber kebenaran**: skema tunggal `config/schema.zig` mendeklarasikan setiap field (kategori, label, tipe, range, default). Kontrol UI dibangkitkan dari skema; parser config, Settings, dan docs memakai skema yang sama.
-- **Live apply**: edit → validasi → tulis atomik (tmp + rename) ke `config.zon`/`palette.json` → reload in-process; parse error → revert + toast.
-- **Kelengkapan dijaga test**: test memastikan setiap field `config.zon` punya kontrol di Settings, dan sebaliknya.
-- Navigasi keyboard penuh: ↑↓ sidebar, Tab antar kontrol, Ctrl+K search, Esc menutup; slider bisa di-scroll.
+## Decision
+- Settings is a **layer-shell overlay surface inside the same process** (not a separate app), opened with `Super+,` or `darth settings`.
+- Layout: centered window 1180×740; **11-category sidebar** (Appearance, Bar, Dashboard, Dock, Notifications, Launcher, OSD & Media, Lock screen, Shortcuts, Services, About) + **Ctrl+K search**; scrollable content; footer "Changes apply live" + "Reset section" + "Done".
+- **Single source of truth**: a single schema in `config/schema.zig` declares every field (category, label, type, range, default). UI controls are generated from the schema; config parser, Settings, and docs use the same schema.
+- **Live apply**: edit → validate → atomic write (tmp + rename) to `config.zon`/`palette.json` → in-process reload; parse error → revert + toast.
+- **Completeness enforced by test**: a test ensures every `config.zon` field has a control in Settings, and vice versa.
+- Full keyboard navigation: ↑↓ sidebar, Tab between controls, Ctrl+K search, Esc closes; sliders can be scrolled.
 
-## Alternatif yang ditolak
-- Aplikasi GTK/Qt terpisah: menambah dependency + proses + RSS.
-- Hanya edit file manual: tidak "lengkap" seperti DMS dan rawan typo.
-- Settings tanpa search: terlalu banyak field untuk navigasi linear.
+## Rejected alternatives
+- Separate GTK/Qt app: adds dependency + process + RSS.
+- Manual file editing only: not as "complete" as DMS and prone to typos.
+- Settings without search: too many fields for linear navigation.
 
-## Konsekuensi
-Skema config harus punya metadata UI; setiap fitur baru yang menambah field config wajib menambah entri skema + label (dan otomatis muncul di Settings). Teks dict/terjemahan v1: Indonesia/English statis di label skema.
+## Consequences
+The config schema must carry UI metadata; every new feature that adds a config field must add a schema entry + label (and it automatically appears in Settings). v1 dictionary/translation text: static Indonesian/English in schema labels.

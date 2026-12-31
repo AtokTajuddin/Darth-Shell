@@ -1,86 +1,86 @@
-# PRD — Darth Shell: desktop shell Wayland native Zig (mango-first)
+# PRD — Darth Shell: Wayland-native Zig desktop shell (mango-first)
 
-Status: Draft untuk review · Tanggal: 2026-12-31 · Pemilik: m00nspectre
-Nama produk: **Darth Shell** · biner: `darth` · repo: `darth-shell` · config: `~/.config/darth/`
-Slogan: **"Where the beauty meets scarcity"** — jangan jadikan keterbatasan hardware sebagai alasan; constraint adalah bahan desain (RAM ketat, tanpa GPU, tanpa runtime berat justru yang membentuk estetika ini).
+Status: Draft for review · Date: 2026-12-31 · Owner: m00nspectre
+Product name: **Darth Shell** · binary: `darth` · repo: `darth-shell` · config: `~/.config/darth/`
+Slogan: **"Where the beauty meets scarcity"** — do not use hardware limitations as an excuse; constraint is design material (tight RAM, no GPU, no heavy runtime are precisely what shape this aesthetic).
 
-## 1. Ringkasan
-Shell desktop Wayland yang ditulis dari nol di **Zig** untuk sesi **mango 0.19.23**, menggantikan DMS (Quickshell/QML) sebagai shell harian. Arsitektur: core memakai protokol Wayland standar, semua yang mango-spesifik diisolasi dalam satu modul adapter. Fokus utama: UI/UX presisi, animasi mulus, RAM rendah dan stabil.
+## 1. Summary
+A Wayland desktop shell written from scratch in **Zig** for the **mango 0.19.23** session, replacing DMS (Quickshell/QML) as the daily shell. Architecture: the core uses standard Wayland protocols, everything mango-specific is isolated in a single adapter module. Main focus: precise UI/UX, smooth animations, low and stable RAM.
 
-## 2. Masalah
-- DMS/Quickshell berjalan, tetapi membawa runtime Qt6/QML: RSS besar dan berfluktuasi sehingga memori sulit diprediksi.
-- Detail tampilan yang diinginkan sulit dikontrol penuh tanpa menulis shell sendiri.
-- Ingin kepemilikan penuh atas shell dan belajar Zig + Wayland.
+## 2. Problem
+- DMS/Quickshell works, but carries a Qt6/QML runtime: large and fluctuating RSS, so memory is hard to predict.
+- The desired visual details are hard to control fully without writing our own shell.
+- Want full ownership of the shell and to learn Zig + Wayland.
 
-## 3. Tujuan dan metrik sukses
+## 3. Goals and success metrics
 
-| Metrik | Target | Cara ukur |
+| Metric | Target | Measurement method |
 |---|---|---|
-| Penggantian DMS di sesi harian mango | Semua modul Must v0.3 jalan tanpa DMS/Quickshell | Uji sesi manual |
-| RSS idle (bar + semua service) | ≤ 40 MB (stretch ≤ 28 MB) | `VmRSS` di /proc setelah 5 menit idle |
-| Stabilitas memori | 24 jam: drift ≤ ±5% dan ≤ 3 MB | Soak test, sampling 60 dtk |
-| CPU idle | 0 wake tanpa event; CPU ≈ 0% | `strace -c -e poll` / perf 10 dtk |
-| Latensi buka popup | ≤ 50 ms sampai frame pertama | Timestamp frame callback |
-| Budget animasi | p95 frame ≤ 8 ms pada 1920×1200@60 | Frame callback delta |
-| Waktu start | ≤ 150 ms sampai bar terpetakan | Log monotonic |
-| Kualitas UI | Token konsisten, HiDPI 1.0/1.25/1.5/2.0, multi-monitor | Review visual + checklist |
+| Replacing DMS in the daily mango session | All v0.3 Must modules run without DMS/Quickshell | Manual session test |
+| Idle RSS (bar + all services) | ≤ 40 MB (stretch ≤ 28 MB) | `VmRSS` in /proc after 5 minutes idle |
+| Memory stability | 24 hours: drift ≤ ±5% and ≤ 3 MB | Soak test, 60s sampling |
+| Idle CPU | 0 wakeups without events; CPU ≈ 0% | `strace -c -e poll` / perf 10s |
+| Popup open latency | ≤ 50 ms to first frame | Frame callback timestamp |
+| Animation budget | p95 frame ≤ 8 ms at 1920×1200@60 | Frame callback delta |
+| Start time | ≤ 150 ms until the bar is mapped | Monotonic log |
+| UI quality | Consistent tokens, HiDPI 1.0/1.25/1.5/2.0, multi-monitor | Visual review + checklist |
 
 ## 4. Non-goals (v1)
-- Bukan compositor/WM; bukan XWayland (urusan compositor); bukan X11.
-- Multi-compositor runtime: core siap, tetapi hanya adapter mango yang diuji.
-- Tidak ada plugin/scripting runtime, GUI settings app, atau lock screen multi-user.
-- Tidak ada dependency Qt/QML, GTK, EGL/GLES, atau glib di jalur produksi.
+- Not a compositor/WM; not XWayland (compositor's concern); not X11.
+- Multi-compositor runtime: the core is ready, but only the mango adapter is tested.
+- No plugin/scripting runtime, GUI settings app, or multi-user lock screen.
+- No Qt/QML, GTK, EGL/GLES, or glib dependency on the production path.
 
-## 5. Pengguna dan skenario
-Satu pengguna (pemilik): sesi kerja harian + meeting (Zoom/Discord), laptop + monitor eksternal, HiDPI.
+## 5. Users and scenarios
+Single user (the owner): daily work sessions + meetings (Zoom/Discord), laptop + external monitor, HiDPI.
 
-Skenario utama: login → bar + dock tampil; pindah tag; buka control center; notifikasi masuk; kontrol media; launcher; OSD volume/brightness; lock.
+Main scenarios: login → bar + dock appear; switch tags; open control center; incoming notification; media control; launcher; volume/brightness OSD; lock.
 
-## 6. Lingkup fitur
+## 6. Feature scope
 
-| Modul | Prioritas | Ringkasan |
+| Module | Priority | Summary |
 |---|---|---|
-| Bar | Must (v0.1) | Per-output: tag pills, judul window fokus, clock+tanggal, indikator volume/baterai/network/wifi/bt, jam |
-| Dashboard (DMS × Caelestia) | Must (v0.1) | Satu panel terpadu: quick tiles, slider volume & brightness, kartu media, kalender bulanan, statistik sistem (CPU/RAM/disk/net), notifikasi terpadu + DND |
-| Notifications | Must (v0.1) | Server `org.freedesktop.Notifications`, history, DND, aksi |
-| Launcher | Must (v0.2) | Cari aplikasi (.desktop XDG), keyboard-first, jalankan tanpa shell |
-| OSD | Must (v0.2) | Volume, brightness, caps/layout, indikator DND |
-| Tray (SNI) | Should (v0.2) | StatusNotifierWatcher + item + menu |
-| Media (MPRIS) | Should (v0.2) | Kartu media di bar & control center |
-| Dock | Should (v0.2) | App pinned + running, indicator, minimize/activate |
+| Bar | Must (v0.1) | Per-output: tag pills, focused window title, clock+date, volume/battery/network/wifi/bt indicators, clock |
+| Dashboard (DMS × Caelestia) | Must (v0.1) | One integrated panel: quick tiles, volume & brightness sliders, media card, monthly calendar, system stats (CPU/RAM/disk/net), integrated notifications + DND |
+| Notifications | Must (v0.1) | `org.freedesktop.Notifications` server, history, DND, actions |
+| Launcher | Must (v0.2) | Search applications (.desktop XDG), keyboard-first, launch without a shell |
+| OSD | Must (v0.2) | Volume, brightness, caps/layout, DND indicator |
+| Tray (SNI) | Should (v0.2) | StatusNotifierWatcher + items + menu |
+| Media (MPRIS) | Should (v0.2) | Media card in bar & control center |
+| Dock | Should (v0.2) | Pinned + running apps, indicator, minimize/activate |
 | Lock screen | Should (v0.3) | `ext-session-lock-v1` + PAM |
-| Settings (Shell + OS) | Must (v0.2) | Satu panel terpadu ala DMS. **Shell**: Appearance, Bar, Dashboard, Dock, Notifications, Launcher, OSD & Media, Lock screen, Shortcuts, About. **System (OS)**: Display, Network, Bluetooth, Audio, Power, Theme & Fonts, Keyboard, Default apps, Session. Sidebar 2 grup + search Ctrl+K; semua field `config.zon` bisa diubah; live apply tanpa restart |
-| Tema/palette | Should (v0.3) | Baca palette JSON (matugen / kde-material-you-colors), hot reload |
-| Clipboard history | Could (v0.3) | Riwayat terbatas via wl_data_device |
-| OSD wallpaper/screenshot | Could | Lewat portal, bukan inti |
+| Settings (Shell + OS) | Must (v0.2) | One integrated DMS-style panel. **Shell**: Appearance, Bar, Dashboard, Dock, Notifications, Launcher, OSD & Media, Lock screen, Shortcuts, About. **System (OS)**: Display, Network, Bluetooth, Audio, Power, Theme & Fonts, Keyboard, Default apps, Session. Sidebar with 2 groups + Ctrl+K search; every `config.zon` field is editable; live apply without restart |
+| Theme/palette | Should (v0.3) | Read JSON palette (matugen / kde-material-you-colors), hot reload |
+| Clipboard history | Could (v0.3) | Limited history via wl_data_device |
+| OSD wallpaper/screenshot | Could | Via portal, not core |
 
-## 7. Kebutuhan UX
-- **Bahasa visual "Quiet Glass"**: bar mengapung sebagai island kaca gelap di atas wallpaper; blur disediakan compositor (mango `blur_layer`), shell hanya alpha + hairline 1px. Aksen lavender mengikuti palette wallpaper.
-- **Token**: radius island 13, panel 24, tile 14, dock 24; grid 4/8px; tinggi bar 36; hairline `rgba(255,255,255,.10)`; teks utama `#EEF0F6`, sekunder 62%, tersier 40%; kontras teks ≥ 4.5:1.
-- **Motion**: masuk 180 ms, keluar 140 ms, `cubic-bezier(.2,.8,.2,1)`; popup scale 0.96→1 + fade; pill aktif melebar; perpindahan tag **tanpa animasi** (harus terasa instan); `prefers-reduced-motion` / opsi config = matikan animasi.
-- **Input**: keyboard-first (launcher, navigasi popup dengan panah, Esc menutup), pointer, scroll di slider/volume; focus ring 2px aksen; target klik ≥ 28px.
-- **Dashboard terpadu (DMS × Caelestia)**: notifikasi, kalender, media, quick tiles, slider, dan statistik sistem dalam satu panel dua kolom (760px): kolom kiri kontrol, kolom kanan kalender + statistik + notifikasi. Kalender lokal dari tanggal sistem; DND toggle di header notifikasi.
-- **Settings (Shell + OS, ala DMS)**: panel overlay terpusat (1180×760) dengan sidebar dua grup + search (Ctrl+K), konten ber-scroll per bagian, perubahan langsung diterapkan (live apply) tanpa restart, tombol "Reset section"; navigasi penuh keyboard (↑↓ sidebar, Tab antar kontrol, Esc menutup); pintasan `Super+,` / `darth settings`.
+## 7. UX requirements
+- **"Quiet Glass" visual language**: the bar floats as a dark glass island above the wallpaper; blur is provided by the compositor (mango `blur_layer`), the shell only does alpha + 1px hairline. Lavender accent follows the wallpaper palette.
+- **Tokens**: island radius 13, panel 24, tile 14, dock 24; 4/8px grid; bar height 36; hairline `rgba(255,255,255,.10)`; primary text `#EEF0F6`, secondary 62%, tertiary 40%; text contrast ≥ 4.5:1.
+- **Motion**: enter 180 ms, exit 140 ms, `cubic-bezier(.2,.8,.2,1)`; popup scale 0.96→1 + fade; active pill expands; tag switching **without animation** (must feel instant); `prefers-reduced-motion` / config option = disable animations.
+- **Input**: keyboard-first (launcher, popup navigation with arrows, Esc closes), pointer, scroll on slider/volume; 2px accent focus ring; click target ≥ 28px.
+- **Integrated Dashboard (DMS × Caelestia)**: notifications, calendar, media, quick tiles, sliders, and system stats in one two-column panel (760px): left column controls, right column calendar + stats + notifications. Local calendar from the system date; DND toggle in the notifications header.
+- **Settings (Shell + OS, DMS style)**: centered overlay panel (1180×760) with a two-group sidebar + search (Ctrl+K), scrollable content per section, changes applied live without restart, "Reset section" button; full keyboard navigation (↑↓ sidebar, Tab between controls, Esc closes); shortcut `Super+,` / `darth settings`.
   - **Shell**: Appearance, Bar, Dashboard, Dock, Notifications, Launcher, OSD & Media, Lock screen, Shortcuts, About.
   - **System (OS)**: Display (mode/scale/arrangement/VRR via adapter, night light), Network (Wi-Fi scan/connect/forget via NetworkManager), Bluetooth (scan/pair/connect/forget via BlueZ), Audio (default sink/source, volume, mute, per-app via PipeWire/WirePlumber), Power (power profile, brightness, idle/sleep), Theme & Fonts (GTK/Qt/icon/cursor/font, color-scheme, wallpaper, palette), Keyboard (layout/variant/repeat via adapter), Default apps (mimeapps.list), Session (logout/reboot/shutdown/poweroff via logind).
-  - Operasi ber-privilese memakai **polkit**; prompt autentikasi tampil sebagai modal Darth Shell (agent polkit bawaan), fallback ke agent sistem. Error/loading selalu ditampilkan inline di halaman terkait.
-- **Multi-monitor & HiDPI**: bar per output; output primer dapat meng-host popup; skala 1.25/1.5 harus tajam (fractional scale + viewport, bukan stretch bitmap).
+  - Privileged operations use **polkit**; the authentication prompt appears as a Darth Shell modal (built-in polkit agent), falling back to the system agent. Errors/loading are always shown inline on the relevant page.
+- **Multi-monitor & HiDPI**: bar per output; the primary output can host popups; 1.25/1.5 scale must be crisp (fractional scale + viewport, not bitmap stretch).
 
-## 8. Kriteria penerimaan
-- v0.1: bar muncul di semua output, tag sinkron dengan mango dalam < 100 ms setelah event `mmsg watch all-tags`; popup control center buka/tutup < 50 ms; notifikasi dari `notify-send` tampil dan bisa ditutup; idle RSS ≤ 40 MB; 0 wake tanpa event.
-- v0.2: launcher menemukan semua entri .desktop dan bisa menjalankannya tanpa shell perantara; tray SNI menampilkan item & menu; OSD volume mengikuti perubahan `wpctl`/PipeWire.
-- Settings (Shell): setiap field di `config.zon` punya kontrol di panel Settings (dijaga test kelengkapan skema); perubahan tampil < 1 frame tanpa restart; search menemukan setiap halaman/kontrol; config ditulis atomik (tmp + rename) dan reload bersih.
-- Settings (OS): Network — daftar jaringan Wi-Fi muncul, connect/disconnect/forget bekerja via NetworkManager; Bluetooth — scan, pair, connect, forget via BlueZ; Audio — perubahan default sink/source & volume langsung terdengar; Power — ganti power profile dan brightness berefek; Display — ganti mode/scale/arrangement lewat adapter (sesuai yang didukung mango); Theme & Fonts — ganti GTK/Qt/icon/cursor/font, color-scheme, wallpaper tercermin di app; Keyboard — ganti layout; Default apps — ganti handler mime; Session — logout/reboot/shutdown via logind. Semua halaman punya state loading/error inline dan tidak membuat shell crash bila service D-Bus tidak ada.
-- v0.3: session lock menahan input & menutup semua surface lain; palette JSON berubah → shell reload < 1 dtk; soak 24 jam drift ≤ ±5%.
+## 8. Acceptance criteria
+- v0.1: the bar appears on all outputs, tags stay in sync with mango within < 100 ms after a `mmsg watch all-tags` event; control center popup opens/closes < 50 ms; notifications from `notify-send` appear and can be dismissed; idle RSS ≤ 40 MB; 0 wakeups without events.
+- v0.2: the launcher finds all .desktop entries and can launch them without an intermediate shell; SNI tray shows items & menu; volume OSD follows `wpctl`/PipeWire changes.
+- Settings (Shell): every field in `config.zon` has a control in the Settings panel (enforced by a schema completeness test); changes appear < 1 frame without restart; search finds every page/control; config is written atomically (tmp + rename) and reloads cleanly.
+- Settings (OS): Network — the Wi-Fi network list appears, connect/disconnect/forget work via NetworkManager; Bluetooth — scan, pair, connect, forget via BlueZ; Audio — changing the default sink/source & volume takes effect immediately; Power — switching power profile and brightness takes effect; Display — change mode/scale/arrangement via the adapter (as supported by mango); Theme & Fonts — change GTK/Qt/icon/cursor/font, color-scheme, wallpaper is reflected in apps; Keyboard — change layout; Default apps — change mime handler; Session — logout/reboot/shutdown via logind. All pages have inline loading/error state and do not crash the shell when a D-Bus service is missing.
+- v0.3: session lock blocks input & closes all other surfaces; palette JSON changes → shell reload < 1 s; 24-hour soak drift ≤ ±5%.
 
-## 9. Risiko dan pertanyaan terbuka
-- Perilaku SNI antar-app (Electron/Discord) berbeda-beda; butuh fallback menu sederhana.
-- Kualitas rendering teks software (FreeType+Harfbuzz+pixman) harus diuji pada font yang dipakai (FiraCode Nerd Font, sans UI).
-- Ketergantungan pada format output `mmsg watch` mango 0.19.23 — perubahan versi mango menggeser adapter.
-- Sumber event audio: PipeWire native (libpipewire) vs polling `wpctl` — lihat TRD.
-- Font UI final (Inter/Geist belum terpasang; pakai fallback sans sistem dulu).
+## 9. Risks and open questions
+- SNI behavior varies between apps (Electron/Discord); needs a simple menu fallback.
+- Quality of software text rendering (FreeType+Harfbuzz+pixman) must be tested on the fonts used (FiraCode Nerd Font, UI sans).
+- Dependency on the output format of `mmsg watch` in mango 0.19.23 — mango version changes shift the adapter.
+- Audio event source: PipeWire native (libpipewire) vs polling `wpctl` — see TRD.
+- Final UI font (Inter/Geist not installed yet; use the system sans fallback for now).
 
-## 10. Referensi
-- Perilaku fitur: DMS 2.1 (Quickshell) yang sedang berjalan — hanya referensi, bukan dependency.
-- Arsitektur alternatif: Noctalia Shell v5 (C++ native, Wayland + OpenGL ES).
-- Mockup: `mockups/desktop.html` (lihat di file yang sama).
+## 10. References
+- Feature behavior: currently running DMS 2.1 (Quickshell) — reference only, not a dependency.
+- Alternative architecture: Noctalia Shell v5 (native C++, Wayland + OpenGL ES).
+- Mockup: `mockups/desktop.html` (see the same file).

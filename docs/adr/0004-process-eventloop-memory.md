@@ -1,20 +1,20 @@
-# ADR-0004 — Model proses, event loop, dan disiplin memori
+# ADR-0004 — Process model, event loop, and memory discipline
 
 Status: Accepted (2026-12-31)
 
-## Konteks
-Target RSS idle ≤ 40 MB (stretch ≤ 28 MB), drift 24 jam ≤ ±5%, idle tanpa wake, animasi p95 ≤ 8 ms.
+## Context
+Targets: idle RSS ≤ 40 MB (stretch ≤ 28 MB), 24-hour drift ≤ ±5%, idle without wakeups, animation p95 ≤ 8 ms.
 
-## Keputusan
-- **Satu proses, satu thread**, event loop `poll()` atas semua fd (Wayland, sd-bus, PipeWire, pipe adapter, timerfd, signalfd).
-- **Damage-driven rendering**: frame hanya bila ada state berubah/ticker animasi; idle → `poll` timeout -1.
-- **Tanpa alokasi di render path**: arena per-frame + kapasitas tetap untuk semua koleksi; cache dibatasi (glyph atlas, ikon, notif history, clipboard).
-- **Adapter = child process** (`mmsg watch`), crash → restart backoff.
-- **Config reload** via inotify tanpa restart proses.
+## Decision
+- **Single process, single thread**, `poll()` event loop over all fds (Wayland, sd-bus, PipeWire, adapter pipe, timerfd, signalfd).
+- **Damage-driven rendering**: a frame only when state changes/an animation ticker runs; idle → `poll` timeout -1.
+- **No allocation in the render path**: per-frame arena + fixed capacity for all collections; caches are bounded (glyph atlas, icons, notification history, clipboard).
+- **Adapter = child process** (`mmsg watch`), crash → restart with backoff.
+- **Config reload** via inotify without restarting the process.
 
-## Alternatif yang ditolak
-- Multi-proses (bar terpisah dari service): komunikasi + RSS total lebih besar.
-- Thread pool untuk raster font: data asing ke event loop; kompleksitas sinkronisasi tidak sebanding.
+## Rejected alternatives
+- Multi-process (bar separate from services): communication + total RSS is larger.
+- Thread pool for font raster: foreign data into the event loop; synchronization complexity is not worth it.
 
-## Konsekuensi
-Semua callback harus non-blocking dan cepat; pekerjaan berat (scan .desktop, shaping teks) dilakukan sekali lalu di-cache. Pengukuran performa jadi bagian dari definition of done tiap milestone.
+## Consequences
+All callbacks must be non-blocking and fast; heavy work (scanning .desktop, text shaping) is done once then cached. Performance measurement becomes part of the definition of done for every milestone.

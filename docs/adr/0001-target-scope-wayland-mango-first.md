@@ -2,17 +2,17 @@
 
 Status: Accepted (2026-12-31)
 
-## Konteks
-Pemilik menjalankan mango 0.19.23 (dwl + SceneFX) dengan DMS/Quickshell sebagai shell harian. Pilihan yang ditawarkan: (A) mango-only native Zig, (B) prototipe Quickshell lalu port, (C) core generik + adapter sejak awal. Pemilik memilih A dengan disiplin C.
+## Context
+The owner runs mango 0.19.23 (dwl + SceneFX) with DMS/Quickshell as the daily shell. Options offered: (A) mango-only native Zig, (B) Quickshell prototype then port, (C) generic core + adapter from the start. The owner chose A with C's discipline.
 
-## Keputusan
-Shell ditulis native di Zig untuk Wayland. Semua interaksi dengan compositor untuk **state window/workspace** lewat satu modul `adapters/` (implementasi pertama: mango via `mmsg`). Core (bar, popup, notifikasi, tray, OSD) hanya memakai protokol Wayland standar (`zwlr_layer_shell_v1`, `wl_shm`, `wl_seat`, D-Bus). XWayland tidak disentuh shell.
+## Decision
+The shell is written natively in Zig for Wayland. All compositor interaction for **window/workspace state** goes through a single `adapters/` module (first implementation: mango via `mmsg`). The core (bar, popup, notifications, tray, OSD) only uses standard Wayland protocols (`zwlr_layer_shell_v1`, `wl_shm`, `wl_seat`, D-Bus). XWayland is not touched by the shell.
 
-## Alternatif yang ditolak
-- **B (Quickshell lab → port)**: UI ditulis dua kali; angka RAM/smooth QML bukan target final; runtime QML tetap berat.
-- **C penuh (multi-compositor sejak hari 1)**: kerja awal membengkak untuk abstraksi yang belum diuji.
-- **X11**: ditinggalkan; bukan solusi masalah aplikasi; fitur modern (fractional scale, VRR/HDR) hilang.
+## Rejected alternatives
+- **B (Quickshell lab → port)**: the UI is written twice; QML RAM/smoothness numbers are not the final target; the QML runtime remains heavy.
+- **Full C (multi-compositor from day 1)**: initial work balloons for an untested abstraction.
+- **X11**: abandoned; not a solution to the application problem; modern features (fractional scale, VRR/HDR) are missing.
 
-## Konsekuensi
-- Positif: iterasi cepat di sesi sekarang; batas adapter jelas; core tidak terkunci mango.
-- Negatif: dukungan kompositor lain harus menambah adapter + test; perubahan IPC mango menggeser adapter.
+## Consequences
+- Positive: fast iteration in the current session; clear adapter boundary; the core is not locked to mango.
+- Negative: support for other compositors requires adding an adapter + test; mango IPC changes shift the adapter.

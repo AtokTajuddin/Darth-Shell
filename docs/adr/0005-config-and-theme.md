@@ -1,19 +1,19 @@
-# ADR-0005 — Config dan tema
+# ADR-0005 — Config and theme
 
 Status: Accepted (2026-12-31)
 
-## Konteks
-DMS sekarang memakai pengaturan JSON + warna hasil Material You (kde-material-you-colors / matugen terpasang). Pemilik ingin kontrol penuh atas tampilan dan hot reload.
+## Context
+DMS currently uses JSON settings + Material You-derived colors (kde-material-you-colors / matugen installed). The owner wants full control over appearance and hot reload.
 
-## Keputusan
-- **`config.zon`** (Zig Object Notation, dibaca `std.zon`) untuk layout/perilaku: modul bar, posisi, ukuran, animasi on/off, perilaku popup.
-- **`palette.json`** terpisah untuk warna, kompatibel dengan output matugen / kde-material-you-colors; default tertanam di binary.
-- **Hot reload** via inotify; parse gagal → tetap pakai config lama + notifikasi error.
-- Token visual default mengikuti bahasa "Quiet Glass" (lihat PRD §7 dan mockup).
+## Decision
+- **`config.zon`** (Zig Object Notation, read via `std.zon`) for layout/behavior: bar modules, position, sizes, animation on/off, popup behavior.
+- **`palette.json`** separate for colors, compatible with matugen / kde-material-you-colors output; the default is embedded in the binary.
+- **Hot reload** via inotify; parse failure → keep using the old config + error notification.
+- Default visual tokens follow the "Quiet Glass" language (see PRD §7 and mockup).
 
-## Alternatif yang ditolak
-- TOML/YAML: butuh parser tambahan; ZON sudah di std.
-- QML/JS config: menarik runtime yang ingin dihindari.
+## Rejected alternatives
+- TOML/YAML: needs an extra parser; ZON is already in std.
+- QML/JS config: pulls in the runtime we want to avoid.
 
-## Konsekuensi
-Config terikat versi Zig saat upgrade; skema didokumentasikan di `docs/config.md` dan divalidasi dengan pesan error yang menunjuk field.
+## Consequences
+The config is tied to the Zig version on upgrade; the schema is documented in `docs/config.md` and validated with error messages that point to the field.

@@ -1,0 +1,121 @@
+<div align="center">
+
+# Darth Shell
+
+**"Where the beauty meets scarcity"**
+
+*A native Wayland desktop shell written from scratch in Zig — quiet glass islands, materially light, memory-stable by construction.*
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-c9b8ff.svg)](LICENSE)
+[![Zig 0.17.1](https://img.shields.io/badge/zig-0.17.1-f7a41d.svg)](https://ziglang.org/download/)
+[![Wayland](https://img.shields.io/badge/wayland-layer--shell-1a7fb5.svg)](https://wayland.freedesktop.org/)
+[![Milestone: M0](https://img.shields.io/badge/milestone-M0%20foundation-8b5cf6.svg)](#roadmap)
+
+[Overview](#overview) · [Screenshots](#screenshots) · [Roadmap](#roadmap) · [Build](#build-from-source) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
+
+</div>
+
+---
+
+## Overview
+
+Darth Shell is a desktop shell for Wayland compositors (starting with **mango 0.19.23**), written in **Zig 0.17.1** with no Qt/QML, GTK, GLib, or EGL dependency. It is a single process on a single thread: an **epoll** event loop drives layer-shell surfaces rendered with **pixman** into **`wl_shm`** buffers, while all compositor-specific state (workspaces, focused window) sits behind a thin adapter boundary (`mmsg` IPC for mango).
+
+The slogan is the design rule: hardware limits are the material, not a grievance. No GPU path, tight memory budgets (idle RSS <= 40 MB, 24 h drift <= +/-5%), zero wake-ups while idle, and sub-frame input latency shape every decision in the [TRD](docs/TRD.md) and [ADRs](docs/adr/).
+
+The visual language is **Quiet Glass**: floating dark-glass islands, a 1 px hairline, 13 px radius, lavender accent from the wallpaper palette, and short 180/140 ms ease-out motion.
+
+## Screenshots
+
+> The frames below are the **design reference mockups** ([mockups/desktop.html](mockups/desktop.html)) for the target look. The first image is a real render from the headless test session during milestone M0.
+
+### Real render — M0 headless virtual session
+
+![M0 bar rendered in headless mango session](docs/screenshots/00-m0-headless-session.png)
+
+*Bar surface (three glass islands, 36 px, 14 px margins, radius 13) captured with `grim` inside an isolated `WLR_BACKENDS=headless` mango session.*
+
+### Design reference — Quiet Glass
+
+| Desktop: bar + dock | Dashboard (DMS x Caelestia) |
+|---|---|
+| ![Desktop](docs/screenshots/01-desktop.png) | ![Dashboard](docs/screenshots/02-dashboard.png) |
+| **Launcher** | **Toast + OSD** |
+| ![Launcher](docs/screenshots/03-launcher.png) | ![Toast and OSD](docs/screenshots/04-toast-osd.png) |
+| **Settings — Appearance (Shell)** | **Settings — Network (System)** |
+| ![Settings appearance](docs/screenshots/05-settings-appearance.png) | ![Settings network](docs/screenshots/06-settings-network.png) |
+
+## Roadmap
+
+| Milestone | Scope | Status |
+|---|---|---|
+| **M0** Foundation | Zig 0.17.1 toolchain, vendored Wayland protocols + scanner codegen, layer-shell bar with three glass islands, epoll loop + signalfd, virtual headless test harness | Done |
+| **M1** Bar | pixman/FreeType/HarfBuzz text, mango adapter (`mmsg watch`), tag pills, focused window title, clock, status indicators, bounded glyph/icon caches (LRU + hot-pin) | Planned |
+| **M2** Dashboard | Unified DMS x Caelestia panel: quick tiles, volume/brightness sliders, media card, calendar, system stats, notifications + DND; `config.zon` + `palette.json` with live reload | Planned |
+| **M3** Launcher + OSD + Dock | `.desktop` scan and exec, keyboard-first launcher, volume/brightness OSD, dock with running indicators | Planned |
+| **M4** System integration | SNI tray, MPRIS, session lock (`ext-session-lock` + PAM), clipboard history, HiDPI/multi-monitor polish, 24 h soak | Planned |
+| **M5** Settings (Shell + OS) | Full DMS-style settings panel: Shell pages (Appearance, Bar, Dashboard, Dock, Notifications, Launcher, OSD & Media, Lock screen, Shortcuts, About) and System pages (Display, Network, Bluetooth, Audio, Power, Theme & Fonts, Keyboard, Default apps, Session) backed by D-Bus/PipeWire providers | Planned |
+
+Detailed feature scope lives in the [PRD](docs/PRD.md); architecture, protocols and performance budgets in the [TRD](docs/TRD.md).
+
+## Build from source
+
+Requirements:
+
+- Linux with a Wayland compositor supporting `zwlr_layer_shell_v1` (tested on **mango 0.19.23**)
+- **Zig 0.17.1** ([download](https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz), sha256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a`)
+- Build libraries: `wayland` (for `wayland-scanner` and `libwayland-client`), `pixman-1`
+
+```sh
+zig build          # produces zig-out/bin/darth
+zig build test     # unit tests
+./zig-out/bin/darth --version
+./zig-out/bin/darth --probe     # prints compositor/shm/layer_shell/outputs
+zig build          # then run: ./zig-out/bin/darth
+```
+
+### Testing (isolated virtual session)
+
+Live tests **must never run on the primary desktop session**. Use the headless harness, which starts a private `mango` (`WLR_BACKENDS=headless`), its own `XDG_RUNTIME_DIR`, and isolates `MANGO_INSTANCE_SIGNATURE`:
+
+```sh
+./tests/virtual_session.sh ./zig-out/bin/darth --probe
+./tests/idle_check.sh ./zig-out/bin/darth     # epoll_wait <= 10 in 3 s idle
+./tests/clean_exit.sh ./zig-out/bin/darth     # SIGTERM -> exit 0, layer "darth" present
+./scripts/soak.sh <pid> 60 1 /tmp/darth-soak.csv
+```
+
+## Repository layout
+
+```
+darth-shell/
+  build.zig, build.zig.zon   Zig 0.17.1 build + wayland-scanner codegen
+  protocols/                 vendored wayland.xml, xdg-shell.xml, wlr-layer-shell-unstable-v1.xml
+  src/
+    main.zig                 entry point, --version, --probe, bar setup
+    wl/                      protocols.zig (externs), client.zig (registry/globals), shm.zig, shim.c
+    render/                  rect.zig (rounded rects + AA), pixman_shim.c
+    shell/                   layout.zig (bar islands), bar.zig (glass draw)
+  docs/                      PRD, TRD, ADR 0001-0009, screenshots
+  mockups/                   desktop.html + desktop.png (design reference)
+  tests/                     virtual_session.sh, probe.sh, idle_check.sh, clean_exit.sh
+  scripts/                   soak.sh
+  .githooks/                 commit-msg (Conventional Commits, no AI co-author trailers)
+```
+
+## Documentation
+
+| Document | Purpose |
+|---|---|
+| [PRD](docs/PRD.md) | Problem, goals, success metrics, feature scope, UX requirements, acceptance criteria |
+| [TRD](docs/TRD.md) | Architecture, stack, protocols, event loop, memory discipline, testing |
+| [ADRs](docs/adr/) | Accepted decisions: scope, renderer, toolchain, process model, config, adapters, settings, OS providers, IPC (no semaphore) |
+| [Mockups](mockups/desktop.html) | Interactive HTML source of the design reference |
+
+## Contributing
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: commits follow **Conventional Commits**, `Co-Authored-By` / AI attribution trailers are **not allowed**, and all live tests run inside `tests/virtual_session.sh`. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE) (c) 2026 Atha Tajuddin.
