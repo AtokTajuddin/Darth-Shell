@@ -51,12 +51,20 @@ pub const Session = struct {
     g: Globals = .{},
     output_states: [MAX_OUTPUTS]OutputState = @splat(OutputState{}),
     closed: bool = false,
+    seat: ?*p.wl_proxy = null,
+    seat_name: u32 = 0,
     /// Registry names of the bound required globals (0 = not bound).
     compositor_name: u32 = 0,
     shm_name: u32 = 0,
     layer_shell_name: u32 = 0,
-    /// Registry name of the wl_output bound into each output slot (0 = hole).
+    /// Registry name of the wl_output bound into each output slot (0 = available).
     output_names: [MAX_OUTPUTS]u32 = @splat(0),
+
+    pub fn disconnect(self: *Session) void {
+        if (self.seat) |seat| p.darth_seat_destroy(seat);
+        p.wl_display_disconnect(self.display);
+        std.heap.page_allocator.destroy(self);
+    }
 
     fn global(data: ?*anyopaque, registry_opt: ?*p.wl_registry, name: u32, iface: [*:0]const u8, version: u32) callconv(.c) void {
         const self: *Session = @ptrCast(@alignCast(data.?));
@@ -83,23 +91,25 @@ pub const Session = struct {
                 self.g.layer_shell_version = v;
                 self.layer_shell_name = name;
             }
+        } else if (std.mem.eql(u8, iface_name, "wl_seat") and self.seat == null) {
+            self.seat = p.darth_seat_bind(registry, name, minVersion(version, 5));
+            self.seat_name = name;
         } else if (std.mem.eql(u8, iface_name, "wl_output")) {
-            if (self.g.output_count >= MAX_OUTPUTS) return;
+            const idx = std.mem.indexOfScalar(u32, &self.output_names, 0) orelse return;
             const v = minVersion(version, 4);
             if (bind(registry, name, p.darth_iface_wl_output(), v)) |proxy| {
                 const out: *p.wl_output = @ptrCast(proxy);
-                const idx = self.g.output_count;
+                if (p.wl_proxy_add_listener(@ptrCast(out), @ptrCast(&output_listener), &self.output_states[idx]) != 0) {
+                    p.darth_output_release(out);
+                    return;
+                }
                 self.g.outputs[idx] = out;
                 self.output_names[idx] = name;
                 self.g.output_count += 1;
-                _ = p.wl_proxy_add_listener(@ptrCast(out), @ptrCast(&output_listener), &self.output_states[idx]);
             }
         }
     }
 
-    /// A removed global leaves a null hole in `outputs` (indices are never
-    /// reused) so its OutputState cannot leak into a later output. Removing a
-    /// required global tears the shell down cleanly via `closed`.
     fn globalRemove(data: ?*anyopaque, registry: ?*p.wl_registry, name: u32) callconv(.c) void {
         _ = registry;
         if (name == 0) return;
@@ -119,14 +129,22 @@ pub const Session = struct {
             self.g.layer_shell = null;
             self.closed = true;
         }
-        var i: usize = 0;
-        while (i < self.g.output_count) : (i += 1) {
-            if (self.output_names[i] != 0 and self.output_names[i] == name) {
-                self.g.outputs[i] = null;
-                self.output_names[i] = 0;
-                self.output_states[i] = .{};
-            }
+        if (name == self.seat_name) {
+            if (self.seat) |seat| p.darth_seat_destroy(seat);
+            self.seat = null;
+            self.seat_name = 0;
         }
+        if (self.removeOutput(name)) |output| p.darth_output_release(output);
+    }
+
+    fn removeOutput(self: *Session, name: u32) ?*p.wl_output {
+        const idx = std.mem.indexOfScalar(u32, &self.output_names, name) orelse return null;
+        const output = self.g.outputs[idx] orelse return null;
+        self.g.outputs[idx] = null;
+        self.output_names[idx] = 0;
+        self.output_states[idx] = .{};
+        self.g.output_count -= 1;
+        return output;
     }
 
     fn onGeometry(data: ?*anyopaque, out: ?*p.wl_output, x: i32, y: i32, pw: i32, ph: i32, subpixel: i32, make: [*:0]const u8, model: [*:0]const u8, transform: i32) callconv(.c) void {
@@ -250,13 +268,13 @@ test "global_remove: removing an output name clears its slot and state" {
     s.output_names[0] = 9;
     s.output_names[1] = 10;
     s.output_states[0] = .{ .width = 1920, .height = 1080, .scale = 2, .done_count = 3 };
-    registry_listener.global_remove.?(&s, null, 9);
+    try std.testing.expectEqual(out, s.removeOutput(9).?);
     try std.testing.expect(s.g.outputs[0] == null);
     try std.testing.expect(s.g.outputs[1] != null);
     try std.testing.expectEqual(@as(u32, 0), s.output_names[0]);
     try std.testing.expectEqual(@as(u32, 10), s.output_names[1]);
-    // The list keeps null holes; the removed OutputState is reset.
-    try std.testing.expectEqual(@as(usize, 2), s.g.output_count);
+    try std.testing.expectEqual(@as(usize, 1), s.g.output_count);
+    try std.testing.expect(s.removeOutput(9) == null);
     try std.testing.expectEqual(@as(i32, 0), s.output_states[0].width);
     try std.testing.expectEqual(@as(u32, 1), s.output_states[0].scale);
     try std.testing.expect(!s.closed);
@@ -291,10 +309,12 @@ pub fn connect() !*p.wl_display {
 
 pub fn connectSession() !*Session {
     const display = try connect();
-    errdefer p.wl_display_disconnect(display);
-    const session = try std.heap.page_allocator.create(Session);
-    errdefer std.heap.page_allocator.destroy(session);
+    const session = std.heap.page_allocator.create(Session) catch |err| {
+        p.wl_display_disconnect(display);
+        return err;
+    };
     session.* = .{ .display = display };
+    errdefer session.disconnect();
     const reg_proxy = p.darth_display_get_registry(display) orelse return error.RegistryFailed;
     const registry: *p.wl_registry = @ptrCast(reg_proxy);
     _ = p.wl_proxy_add_listener(@ptrCast(registry), @ptrCast(&registry_listener), session);

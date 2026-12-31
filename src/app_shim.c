@@ -4,6 +4,8 @@
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
 #include <unistd.h>
+#include <sys/timerfd.h>
+#include <time.h>
 
 /* Thin libc shim: the Zig side never needs to know struct epoll_event or
  * signalfd_siginfo layouts. epoll is level-triggered (EPOLLIN default). */
@@ -83,4 +85,30 @@ int darth_signalfd_drain(int fd) {
         else if (si.ssi_signo == SIGCHLD) seen |= 4;
     }
     return seen;
+}
+
+int darth_timer_create(void) {
+    return timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK | TFD_CLOEXEC);
+}
+
+int darth_timer_arm(int fd, unsigned retry_ms) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_REALTIME, &now) < 0) return -1;
+    struct itimerspec timer = {0};
+    timer.it_value.tv_sec = (now.tv_sec / 60 + 1) * 60;
+    if (retry_ms) {
+        time_t retry = now.tv_sec + retry_ms / 1000;
+        long ns = now.tv_nsec + (retry_ms % 1000) * 1000000L;
+        retry += ns / 1000000000L;
+        if (retry < timer.it_value.tv_sec) {
+            timer.it_value.tv_sec = retry;
+            timer.it_value.tv_nsec = ns % 1000000000L;
+        }
+    }
+    return timerfd_settime(fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &timer, NULL);
+}
+
+void darth_timer_drain(int fd) {
+    uint64_t expirations;
+    while (read(fd, &expirations, sizeof(expirations)) < 0 && errno == EINTR) {}
 }

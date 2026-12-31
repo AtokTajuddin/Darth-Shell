@@ -14,7 +14,8 @@ const GAP: u32 = 12;
 
 /// Three non-overlapping islands (left, center, right) for a surface of the given width.
 pub fn barIslands(width: u32, height: u32) [3]Island {
-    if (width >= DESIRED_LEFT + DESIRED_CENTER + DESIRED_RIGHT + 2 * GAP) {
+    const widest_side = @max(DESIRED_LEFT, DESIRED_RIGHT);
+    if (width >= DESIRED_CENTER + 2 * (widest_side + GAP)) {
         return .{
             .{ .x = 0, .y = 0, .w = DESIRED_LEFT, .h = height },
             .{ .x = (width - DESIRED_CENTER) / 2, .y = 0, .w = DESIRED_CENTER, .h = height },
@@ -56,11 +57,13 @@ test "barIslands wide: pinned edges, centered middle" {
 }
 
 test "barIslands narrow: still three non-overlapping islands" {
-    for ([_]u32{ 500, 400, 300, 120 }) |width| {
+    for ([_]u32{ 500, 400, 300, 120, 1024, 1043, 1044 }) |width| {
         const isl = barIslands(width, 36);
         try std.testing.expect(!overlaps(isl[0], isl[1]));
         try std.testing.expect(!overlaps(isl[1], isl[2]));
         try std.testing.expect(isl[2].x + isl[2].w <= width);
+        try std.testing.expect(isl[0].x + isl[0].w + GAP <= isl[1].x);
+        try std.testing.expect(isl[1].x + isl[1].w + GAP <= isl[2].x);
         try std.testing.expect(isl[0].w > 0);
     }
     const isl = barIslands(500, 36);

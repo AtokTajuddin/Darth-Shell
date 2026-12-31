@@ -39,14 +39,25 @@ pub fn build(b: *std.Build) void {
         "src/wl/shim.c",
         "src/app_shim.c",
         "src/render/pixman_shim.c",
+        "src/render/text.c",
+        "src/adapters/mango.c",
+        "src/services/status.c",
+        "src/services/audio.c",
     }, .flags = &.{} });
     mod.linkSystemLibrary("wayland-client", .{});
     mod.linkSystemLibrary("pixman-1", .{});
+    mod.linkSystemLibrary("freetype2", .{});
+    mod.linkSystemLibrary("harfbuzz", .{});
+    mod.linkSystemLibrary("fontconfig", .{});
+    mod.linkSystemLibrary("libsystemd", .{});
+    mod.linkSystemLibrary("libpipewire-0.3", .{});
+    mod.linkSystemLibrary("m", .{});
 
     const exe = b.addExecutable(.{ .name = "darth", .root_module = mod });
     for (gens) |g| exe.step.dependOn(&g.step);
     b.installArtifact(exe);
 
+    mod.addAnonymousImport("mango_fixture", .{ .root_source_file = b.path("tests/fixtures/mango-all-monitors.json") });
     const tests = b.addTest(.{ .root_module = mod });
     for (gens) |g| tests.step.dependOn(&g.step);
     const run_tests = b.addRunArtifact(tests);

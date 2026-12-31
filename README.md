@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-c9b8ff.svg)](LICENSE)
 [![Zig 0.17.1](https://img.shields.io/badge/zig-0.17.1-f7a41d.svg)](https://ziglang.org/download/)
 [![Wayland](https://img.shields.io/badge/wayland-layer--shell-1a7fb5.svg)](https://wayland.freedesktop.org/)
-[![Milestone: M0](https://img.shields.io/badge/milestone-M0%20foundation-8b5cf6.svg)](#roadmap)
+[![Milestone: M1](https://img.shields.io/badge/milestone-M1%20bar-8b5cf6.svg)](#roadmap)
 
 [Overview](#overview) · [Screenshots](#screenshots) · [Roadmap](#roadmap) · [Build](#build-from-source) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
 
@@ -50,7 +50,7 @@ The visual language is **Quiet Glass**: floating dark-glass islands, a 1 px hair
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0** Foundation | Zig 0.17.1 toolchain, vendored Wayland protocols + scanner codegen, layer-shell bar with three glass islands, epoll loop + signalfd, virtual headless test harness | Done |
-| **M1** Bar | pixman/FreeType/HarfBuzz text, mango adapter (`mmsg watch`), tag pills, focused window title, clock, status indicators, bounded glyph/icon caches (LRU + hot-pin) | Planned |
+| **M1** Bar | pixman/FreeType/HarfBuzz text, mango adapter (`mmsg watch`), tag pills, focused window title, clock, status indicators, bounded glyph cache | Active |
 | **M2** Dashboard | Unified DMS x Caelestia panel: quick tiles, volume/brightness sliders, media card, calendar, system stats, notifications + DND; `config.zon` + `palette.json` with live reload | Planned |
 | **M3** Launcher + OSD + Dock | `.desktop` scan and exec, keyboard-first launcher, volume/brightness OSD, dock with running indicators | Planned |
 | **M4** System integration | SNI tray, MPRIS, session lock (`ext-session-lock` + PAM), clipboard history, HiDPI/multi-monitor polish, 24 h soak | Planned |
@@ -64,7 +64,10 @@ Requirements:
 
 - Linux with a Wayland compositor supporting `zwlr_layer_shell_v1` (tested on **mango 0.19.23**)
 - **Zig 0.17.1** ([download](https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz), sha256 `3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a`)
-- Build libraries: `wayland` (for `wayland-scanner` and `libwayland-client`), `pixman-1`
+- Build libraries: `wayland` (for `wayland-scanner` and `libwayland-client`), `pixman-1`, `freetype2`, `harfbuzz`, `fontconfig`, `libsystemd`, and `libpipewire-0.3`
+- Runtime: a system sans-serif font and `mmsg` on PATH for MangoWC integration. Fontconfig prefers Inter.
+
+The bar shows the focused window title and tags per output, plus the local time and date. Click a tag on the focused monitor to switch workspaces. The bar reserves space above tiled windows. Device indicators appear when their providers are available. Audio uses the default PipeWire sink, network uses NetworkManager, Bluetooth uses BlueZ's `hci0`, and battery information uses UPower with a startup fallback to Linux sysfs.
 
 ```sh
 zig build          # produces zig-out/bin/darth
@@ -94,8 +97,10 @@ darth-shell/
   src/
     main.zig                 entry point, --version, --probe, bar setup
     wl/                      protocols.zig (externs), client.zig (registry/globals), shm.zig, shim.c
-    render/                  rect.zig (rounded rects + AA), pixman_shim.c
-    shell/                   layout.zig (bar islands), bar.zig (glass draw)
+    adapters/                MangoWC monitor stream and tag actions
+    services/                clock, device status and PipeWire audio
+    render/                  rounded rectangles, pixman and shaped text
+    shell/                   bar layout, glass panels and live content
   docs/                      PRD, TRD, ADR 0001-0009, screenshots
   mockups/                   desktop.html + desktop.png (design reference)
   tests/                     virtual_session.sh, probe.sh, idle_check.sh, clean_exit.sh

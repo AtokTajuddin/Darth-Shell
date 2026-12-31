@@ -13,8 +13,6 @@ const BufferListener = extern struct {
     release: ?*const fn (data: ?*anyopaque, buffer: ?*p.wl_buffer) callconv(.c) void = null,
 };
 
-pub const ReleaseFn = *const fn (ctx: ?*anyopaque) callconv(.c) void;
-
 pub const ShmBuffer = struct {
     pool: ?*p.wl_shm_pool = null,
     buffer: ?*p.wl_buffer = null,
@@ -24,18 +22,14 @@ pub const ShmBuffer = struct {
     h: u32 = 0,
     fd: c_int = -1,
     busy: bool = false,
-    owner: ?*anyopaque = null,
-    on_release: ?ReleaseFn = null,
 
     pub fn pixels(self: *ShmBuffer) []u32 {
         return self.ptr[0 .. @as(usize, self.w) * self.h];
     }
 
     pub fn onRelease(data: ?*anyopaque, buffer: ?*p.wl_buffer) callconv(.c) void {
-        _ = buffer;
         const self: *ShmBuffer = @ptrCast(@alignCast(data.?));
-        self.busy = false;
-        if (self.on_release) |f| f(self.owner);
+        if (self.buffer == buffer) self.busy = false;
     }
 
     pub fn destroy(self: *ShmBuffer) void {
@@ -43,19 +37,19 @@ pub const ShmBuffer = struct {
         if (self.pool) |pool| p.darth_shm_pool_destroy(pool);
         if (self.byte_len > 0) _ = munmap(self.ptr, self.byte_len);
         if (self.fd >= 0) _ = close(self.fd);
-        self.buffer = null;
-        self.pool = null;
-        self.fd = -1;
-        self.byte_len = 0;
-        self.busy = false;
-        self.owner = null;
-        self.on_release = null;
+        self.* = .{};
+    }
+
+    fn byteSize(w: u32, h: u32) !usize {
+        if (w == 0 or h == 0) return error.EmptyBuffer;
+        const size = @as(u64, w) * h;
+        if (size > std.math.maxInt(i32) / 4) return error.BufferTooLarge;
+        return @intCast(size * 4);
     }
 
     pub fn init(self: *ShmBuffer, shm: *p.wl_shm, w: u32, h: u32) !void {
-        const stride: usize = @as(usize, w) * 4;
-        const size: usize = stride * h;
-        if (w == 0 or h == 0 or size == 0) return error.EmptyBuffer;
+        const size = try byteSize(w, h);
+        const stride = w * 4;
         const fd = memfd_create("darth-shm", MFD_CLOEXEC);
         if (fd < 0) return error.MemfdFailed;
         errdefer _ = close(fd);
@@ -66,6 +60,8 @@ pub const ShmBuffer = struct {
         const pool = p.darth_shm_create_pool(shm, fd, @intCast(size)) orelse return error.PoolFailed;
         errdefer p.darth_shm_pool_destroy(pool);
         const buffer = p.darth_shm_pool_create_buffer(pool, 0, @intCast(w), @intCast(h), @intCast(stride), p.WL_SHM_FORMAT_ARGB8888) orelse return error.BufferFailed;
+        errdefer p.darth_buffer_destroy(buffer);
+        if (p.wl_proxy_add_listener(@ptrCast(buffer), @ptrCast(&buffer_listener), self) != 0) return error.ListenerFailed;
         self.* = .{
             .pool = pool,
             .buffer = buffer,
@@ -74,9 +70,7 @@ pub const ShmBuffer = struct {
             .w = w,
             .h = h,
             .fd = fd,
-            .busy = false,
         };
-        _ = p.wl_proxy_add_listener(@ptrCast(buffer), @ptrCast(&buffer_listener), self);
     }
 };
 
@@ -95,17 +89,16 @@ test "buffer busy state gates commit" {
     try std.testing.expect(!canCommit(&b));
 }
 
-test "buffer release notifies owner callback" {
-    const Ctx = struct {
-        count: u32 = 0,
-        fn released(ctx: ?*anyopaque) callconv(.c) void {
-            const c: *@This() = @ptrCast(@alignCast(ctx.?));
-            c.count += 1;
-        }
-    };
-    var ctx = Ctx{};
-    var b = ShmBuffer{ .busy = true, .owner = &ctx, .on_release = Ctx.released };
-    ShmBuffer.onRelease(&b, null);
+test "a stale release cannot unlock a replacement buffer" {
+    var b = ShmBuffer{ .busy = true, .buffer = @ptrFromInt(0x2000) };
+    ShmBuffer.onRelease(&b, @ptrFromInt(0x1000));
+    try std.testing.expect(!canCommit(&b));
+    ShmBuffer.onRelease(&b, b.buffer);
     try std.testing.expect(canCommit(&b));
-    try std.testing.expectEqual(@as(u32, 1), ctx.count);
+}
+
+test "shm pool size must fit the signed Wayland size field" {
+    try std.testing.expectEqual(@as(usize, 144000), try ShmBuffer.byteSize(1000, 36));
+    try std.testing.expectError(error.BufferTooLarge, ShmBuffer.byteSize(1 << 29, 1));
+    try std.testing.expectError(error.BufferTooLarge, ShmBuffer.byteSize(0xffffffff, 0xffffffff));
 }

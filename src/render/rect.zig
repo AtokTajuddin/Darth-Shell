@@ -52,18 +52,15 @@ pub const Canvas = struct {
         errdefer self.deinit();
         self.dst = darth_px_dst(buf.ptr, @intCast(w), @intCast(h)) orelse return error.PixmanDstFailed;
         self.mask = darth_px_mask(mask_mem.ptr, @intCast(w), @intCast(h), @intCast(stride)) orelse return error.PixmanMaskFailed;
-        var i: usize = 0;
-        while (i < colors.len) : (i += 1) {
-            const c = colors[i];
-            self.solids[i] = darth_px_solid(c[0], c[1], c[2], c[3]) orelse return error.PixmanSolidFailed;
+        for (&self.solids, colors) |*solid, color| {
+            solid.* = darth_px_solid(color[0], color[1], color[2], color[3]) orelse return error.PixmanSolidFailed;
         }
     }
 
     pub fn deinit(self: *Canvas) void {
         if (self.dst) |img| darth_px_unref(img);
-        var i: usize = 0;
-        while (i < self.solids.len) : (i += 1) {
-            if (self.solids[i]) |img| darth_px_unref(img);
+        for (self.solids) |solid| {
+            if (solid) |img| darth_px_unref(img);
         }
         if (self.mask) |img| darth_px_unref(img);
         if (self.mask_buf.len > 0) std.heap.page_allocator.free(self.mask_buf);
@@ -75,90 +72,75 @@ pub const Canvas = struct {
     }
 };
 
-fn coverage(px: f32, py: f32, rx: f32, ry: f32, rw: f32, rh: f32, r: f32) u8 {
-    const cx = rx + rw / 2.0;
-    const cy = ry + rh / 2.0;
-    const hw = rw / 2.0 - r;
-    const hh = rh / 2.0 - r;
-    const ax = @abs(px - cx);
-    const ay = @abs(py - cy);
-    const qx = @max(ax - hw, 0.0);
-    const qy = @max(ay - hh, 0.0);
-    const outside = @min(@max(ax - hw, ay - hh), 0.0);
-    const d = @sqrt(qx * qx + qy * qy) + outside - r;
-    const cov = std.math.clamp(0.5 - d, 0.0, 1.0);
-    return @intFromFloat(@round(cov * 255.0));
+const RoundedRect = struct {
+    cx: f32,
+    cy: f32,
+    half_width: f32,
+    half_height: f32,
+    radius: f32,
+
+    fn init(x: i32, y: i32, w: u32, h: u32, radius: u32) RoundedRect {
+        const half_width = @as(f32, @floatFromInt(w)) / 2;
+        const half_height = @as(f32, @floatFromInt(h)) / 2;
+        return .{
+            .cx = @as(f32, @floatFromInt(x)) + half_width,
+            .cy = @as(f32, @floatFromInt(y)) + half_height,
+            .half_width = half_width,
+            .half_height = half_height,
+            .radius = @floatFromInt(@min(radius, @min(w, h) / 2)),
+        };
+    }
+
+    fn coverage(self: RoundedRect, px: f32, py: f32) u8 {
+        const dx = @abs(px - self.cx) - (self.half_width - self.radius);
+        const dy = @abs(py - self.cy) - (self.half_height - self.radius);
+        const qx = @max(dx, 0);
+        const qy = @max(dy, 0);
+        const distance = @sqrt(qx * qx + qy * qy) + @min(@max(dx, dy), 0) - self.radius;
+        return @intFromFloat(@round(std.math.clamp(0.5 - distance, 0, 1) * 255));
+    }
+};
+
+pub fn roundedRect(c: *Canvas, x: i32, y: i32, w: u32, h: u32, radius: u32, paint: Paint) void {
+    drawRounded(c, x, y, w, h, radius, 0, paint);
 }
 
-/// Composite a solid-color rounded rectangle with 1px analytic AA over the canvas.
-pub fn roundedRect(c: *Canvas, x: i32, y: i32, rw: u32, rh: u32, radius_in: u32, paint: Paint) void {
-    if (rw == 0 or rh == 0 or c.w == 0 or c.h == 0) return;
-    const x0: i32 = @max(x, 0);
-    const y0: i32 = @max(y, 0);
-    const x1: i32 = @min(x + @as(i32, @intCast(rw)), @as(i32, @intCast(c.w)));
-    const y1: i32 = @min(y + @as(i32, @intCast(rh)), @as(i32, @intCast(c.h)));
-    if (x1 <= x0 or y1 <= y0) return;
-    const cw: u32 = @intCast(x1 - x0);
-    const ch: u32 = @intCast(y1 - y0);
-    const stride: usize = c.mask_stride;
-    const radius: u32 = @min(radius_in, @min(rw, rh) / 2);
-    const r: f32 = @floatFromInt(radius);
-    const ux0: u32 = @intCast(x0);
-    const uy0: u32 = @intCast(y0);
-    const ux1: u32 = @intCast(x1);
-    const uy1: u32 = @intCast(y1);
-    var py: u32 = uy0;
-    while (py < uy1) : (py += 1) {
-        const fy = @as(f32, @floatFromInt(py)) + 0.5;
-        const row = @as(usize, py) * stride;
-        var px: u32 = ux0;
-        while (px < ux1) : (px += 1) {
-            const fx = @as(f32, @floatFromInt(px)) + 0.5;
-            c.mask_buf[row + px] = coverage(fx, fy, @floatFromInt(x), @floatFromInt(y), @floatFromInt(rw), @floatFromInt(rh), r);
-        }
-    }
-    compositeMask(c, x0, y0, cw, ch, paint);
+pub fn roundedRectBorder(c: *Canvas, x: i32, y: i32, w: u32, h: u32, radius: u32, border: u32, paint: Paint) void {
+    if (border == 0 or 2 * @as(u64, border) >= @min(w, h)) return;
+    drawRounded(c, x, y, w, h, radius, border, paint);
 }
 
-/// Composite a 1px (or border-wide) rounded-rect outline over the canvas.
-pub fn roundedRectBorder(c: *Canvas, x: i32, y: i32, rw: u32, rh: u32, radius_in: u32, border: u32, paint: Paint) void {
-    if (rw == 0 or rh == 0 or c.w == 0 or c.h == 0 or border == 0) return;
-    if (rw <= 2 * border or rh <= 2 * border) return;
-    const x0: i32 = @max(x, 0);
-    const y0: i32 = @max(y, 0);
-    const x1: i32 = @min(x + @as(i32, @intCast(rw)), @as(i32, @intCast(c.w)));
-    const y1: i32 = @min(y + @as(i32, @intCast(rh)), @as(i32, @intCast(c.h)));
-    if (x1 <= x0 or y1 <= y0) return;
-    const cw: u32 = @intCast(x1 - x0);
-    const ch: u32 = @intCast(y1 - y0);
-    const stride: usize = c.mask_stride;
-    const radius: u32 = @min(radius_in, @min(rw, rh) / 2);
-    const inner_rw = rw - 2 * border;
-    const inner_rh = rh - 2 * border;
-    const inner_radius: u32 = if (radius > border) @min(radius - border, @min(inner_rw, inner_rh) / 2) else 0;
-    const b: i32 = @intCast(border);
-    const ux0: u32 = @intCast(x0);
-    const uy0: u32 = @intCast(y0);
-    const ux1: u32 = @intCast(x1);
-    const uy1: u32 = @intCast(y1);
-    var py: u32 = uy0;
-    while (py < uy1) : (py += 1) {
+fn drawRounded(c: *Canvas, x: i32, y: i32, w: u32, h: u32, radius: u32, border: u32, paint: Paint) void {
+    const left: i64 = @max(x, 0);
+    const top: i64 = @max(y, 0);
+    const right = @min(@as(i64, x) + w, c.w);
+    const bottom = @min(@as(i64, y) + h, c.h);
+    if (right <= left or bottom <= top) return;
+
+    const outer = RoundedRect.init(x, y, w, h, radius);
+    const inner = if (border == 0) null else RoundedRect.init(
+        x + @as(i32, @intCast(border)),
+        y + @as(i32, @intCast(border)),
+        w - 2 * border,
+        h - 2 * border,
+        radius -| border,
+    );
+
+    for (@as(usize, @intCast(top))..@intCast(bottom)) |py| {
         const fy = @as(f32, @floatFromInt(py)) + 0.5;
-        const row = @as(usize, py) * stride;
-        var px: u32 = ux0;
-        while (px < ux1) : (px += 1) {
+        const row = py * c.mask_stride;
+        for (@as(usize, @intCast(left))..@intCast(right)) |px| {
             const fx = @as(f32, @floatFromInt(px)) + 0.5;
-            const outer = coverage(fx, fy, @floatFromInt(x), @floatFromInt(y), @floatFromInt(rw), @floatFromInt(rh), @floatFromInt(radius));
-            const inner = coverage(fx, fy, @floatFromInt(x + b), @floatFromInt(y + b), @floatFromInt(inner_rw), @floatFromInt(inner_rh), @floatFromInt(inner_radius));
-            c.mask_buf[row + px] = if (outer > inner) outer - inner else 0;
+            const alpha = outer.coverage(fx, fy);
+            c.mask_buf[row + px] = if (inner) |cutout| alpha -| cutout.coverage(fx, fy) else alpha;
         }
     }
-    compositeMask(c, x0, y0, cw, ch, paint);
+    compositeMask(c, @intCast(left), @intCast(top), @intCast(right - left), @intCast(bottom - top), paint);
 }
 
 fn compositeMask(c: *Canvas, x0: i32, y0: i32, cw: u32, ch: u32, paint: Paint) void {
     const dst = c.dst orelse return;
-    const src = c.solids[@intFromEnum(paint)] orelse return;
+    const src = c.solids[@backingInt(paint)] orelse return;
     const mask = c.mask orelse return;
     darth_px_over(src, mask, dst, x0, y0, x0, y0, @intCast(cw), @intCast(ch));
 }

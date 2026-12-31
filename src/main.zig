@@ -1,9 +1,8 @@
 const std = @import("std");
 const client = @import("wl/client.zig");
-const wl = @import("wl/protocols.zig");
 const app_mod = @import("app.zig");
 
-pub const version_string = "darth 0.1.0-m0";
+pub const version_string = "darth 0.1.0-m1";
 
 fn print(fd: c_int, s: []const u8) void {
     _ = std.c.write(fd, s.ptr, s.len);
@@ -23,10 +22,7 @@ pub fn main(init: std.process.Init) !void {
                 print(2, try std.fmt.bufPrint(&buf, "probe: failed: {s}\n", .{@errorName(err)}));
                 std.process.exit(1);
             };
-            defer {
-                wl.wl_display_disconnect(session.display);
-                std.heap.page_allocator.destroy(session);
-            }
+            defer session.disconnect();
             const g = session.g;
             print(1, try std.fmt.bufPrint(&buf, "probe compositor={d} shm={d} layer_shell={d} outputs={d}\n", .{ g.compositor_version, g.shm_version, g.layer_shell_version, g.output_count }));
             return;
@@ -37,12 +33,8 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(1);
     };
     var app: app_mod.App = .{ .session = session };
-    defer {
-        app.cleanup();
-        wl.wl_display_disconnect(session.display);
-        std.heap.page_allocator.destroy(session);
-    }
-    try app.setup();
+    defer session.disconnect();
+    defer app.cleanup();
     try app.run();
 }
 
@@ -57,7 +49,7 @@ test {
 }
 
 test "version string" {
-    try std.testing.expectEqualStrings("darth 0.1.0-m0", version_string);
+    try std.testing.expectEqualStrings("darth 0.1.0-m1", version_string);
 }
 
 test "minVersion" {

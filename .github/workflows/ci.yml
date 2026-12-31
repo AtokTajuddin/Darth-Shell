@@ -18,7 +18,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwayland-dev libwayland-bin libpixman-1-dev xz-utils
+          sudo apt-get install -y libwayland-dev libwayland-bin libpixman-1-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev libsystemd-dev libpipewire-0.3-dev fonts-dejavu-core xz-utils
 
       - name: Install Zig 0.17.1
         run: |

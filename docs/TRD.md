@@ -77,6 +77,11 @@ darth-shell/
 | mango `mmsg` | `watch all-tags | focusing-client | all-clients | all-monitors`; `dispatch <func,...>` |
 
 ## 5. Process model, event loop, memory
+
+The M1 bar reads per-output tags and focused titles from one `mmsg watch all-monitors` stream. Clicks on the focused output dispatch `view,<tag>`. The clock uses a minute-aligned timerfd. NetworkManager, BlueZ and UPower supply status via sd-bus, and PipeWire supplies default sink volume and mute. Text uses a fixed 256-entry glyph cache.
+
+Each output owns two frame buffers. On resize the shell destroys the old buffer proxies and creates fresh memfds so a pending release cannot stall the new frame. Closing an output tears down its bar and frees the slot for a later output.
+
 - **Single process, single thread.** The **`epoll`** event loop (`epoll_create1`/`epoll_ctl`/`epoll_wait`, level-triggered) unifies the fds: `wl_display`, sd-bus, PipeWire, adapter child pipes, timerfd (animation/clock), signalfd. Each ready fd is drained until EAGAIN before returning to `epoll_wait`.
 - **Render on demand.** Damage → schedule a frame; `wl_surface.frame` callback for animation; when idle `poll` timeout -1 (zero wakeups).
 - **IPC & synchronization.** No semaphore/mutex on the hot path: all IPC is non-blocking fd-based within a single event loop. Each fd is drained until EAGAIN → update cached state → mark dirty; render at most once per vblank (coalescing). D-Bus calls are always async (pending reply); no blocking calls in the main loop. If worker threads are ever added (e.g. image decode), wake-up uses `eventfd` + SPSC ring, not per-message semaphores.

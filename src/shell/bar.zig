@@ -7,8 +7,8 @@ pub const BAR_MARGIN: u32 = 14;
 pub const BAR_RADIUS: u32 = 13;
 pub const GLASS: rect.Rgba = .{ 15, 18, 27, 148 };
 pub const HAIRLINE: rect.Rgba = .{ 255, 255, 255, 26 };
-/// Design accent token (#C9B8FF). Not used by the M0 bar visuals yet.
 pub const ACCENT: rect.Rgba = .{ 201, 184, 255, 255 };
+pub const ACCENT_ARGB = rect.premultiply(ACCENT[0], ACCENT[1], ACCENT[2], ACCENT[3]);
 /// Canvas solid slots: primary = glass fill, secondary = hairline border.
 pub const CANVAS_COLORS: [2]rect.Rgba = .{ GLASS, HAIRLINE };
 
@@ -58,7 +58,7 @@ test "bar draw: transparent corner, premultiplied glass, hairline edge, transpar
 }
 
 test "accent token premultiplies to opaque #C9B8FF" {
-    try std.testing.expectEqual(@as(u32, 0xFFC9B8FF), rect.premultiply(ACCENT[0], ACCENT[1], ACCENT[2], ACCENT[3]));
+    try std.testing.expectEqual(@as(u32, 0xFFC9B8FF), ACCENT_ARGB);
 }
 
 test "computeBarSize: width 0 uses output width minus margins" {
