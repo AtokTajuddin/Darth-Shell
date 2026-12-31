@@ -2,6 +2,7 @@
 #include <pipewire/pipewire.h>
 #include <pipewire/extensions/metadata.h>
 #include <spa/param/props.h>
+#include <spa/pod/builder.h>
 #include <spa/utils/json.h>
 #include <math.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@ struct audio {
     char target[256];
     struct { uint32_t id; char name[256]; } sinks[32];
     float volume;
+    unsigned channels;
     bool muted, failed;
 };
 
@@ -33,6 +35,7 @@ static void on_param(void *data, int seq, uint32_t id, uint32_t index, uint32_t 
     float volumes[64];
     unsigned count = channels ? spa_pod_copy_array(&channels->value, SPA_TYPE_Float, volumes, 64) : 0;
     if (count) {
+        audio->channels = count;
         float max = 0;
         for (unsigned i = 0; i < count; ++i) if (volumes[i] > max) max = volumes[i];
         audio->volume = max;
@@ -59,6 +62,7 @@ static void select_sink(struct audio *audio) {
     audio->node = NULL;
     audio->node_id = 0;
     audio->volume = -1;
+    audio->channels = 0;
     audio->muted = false;
     if (!id) return;
     audio->node = pw_registry_bind(audio->registry, id, PW_TYPE_INTERFACE_Node, PW_VERSION_NODE, 0);
@@ -180,4 +184,52 @@ int darth_audio_dispatch(struct audio *audio) {
     if (audio->muted) return -1;
     if (!isfinite(audio->volume) || audio->volume < 0) return -2;
     return (int)roundf(cbrtf(fminf(audio->volume, 8)) * 100);
+}
+
+static int send_props(struct audio *audio, const struct spa_pod *pod) {
+    if (!audio->node || !pod) return -1;
+    int result = pw_node_set_param(audio->node, SPA_PARAM_Props, 0, pod);
+    return result < 0 ? result : 0;
+}
+
+int darth_audio_step(struct audio *audio, int delta_percent) {
+    if (!audio || !audio->node) return -1;
+    unsigned channels = audio->channels;
+    if (channels == 0) return -1;
+    if (channels > 64) channels = 64;
+    float current = isfinite(audio->volume) ? fminf(fmaxf(audio->volume, 0.0f), 8.0f) : 0.0f;
+    int percent = (int)lroundf(cbrtf(current) * 100.0f) + delta_percent;
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    float linear = powf((float)percent / 100.0f, 3.0f);
+    float volumes[64];
+    for (unsigned i = 0; i < channels; ++i) volumes[i] = linear;
+
+    uint8_t buffer[1024];
+    struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
+    struct spa_pod_frame frame;
+    spa_pod_builder_push_object(&builder, &frame, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props);
+    spa_pod_builder_prop(&builder, SPA_PROP_channelVolumes, 0);
+    spa_pod_builder_array(&builder, sizeof(float), SPA_TYPE_Float, channels, volumes);
+    struct spa_pod *pod = spa_pod_builder_pop(&builder, &frame);
+    int result = send_props(audio, pod);
+    if (result < 0) return result;
+    audio->volume = linear;
+    return 0;
+}
+
+int darth_audio_toggle_mute(struct audio *audio) {
+    if (!audio || !audio->node) return -1;
+    bool mute = !audio->muted;
+    uint8_t buffer[256];
+    struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
+    struct spa_pod_frame frame;
+    spa_pod_builder_push_object(&builder, &frame, SPA_TYPE_OBJECT_Props, SPA_PARAM_Props);
+    spa_pod_builder_prop(&builder, SPA_PROP_mute, 0);
+    spa_pod_builder_bool(&builder, mute);
+    struct spa_pod *pod = spa_pod_builder_pop(&builder, &frame);
+    int result = send_props(audio, pod);
+    if (result < 0) return result;
+    audio->muted = mute;
+    return 0;
 }

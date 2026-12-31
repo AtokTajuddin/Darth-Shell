@@ -29,6 +29,8 @@ extern "c" fn darth_audio_create() ?*Audio;
 extern "c" fn darth_audio_destroy(audio: ?*Audio) void;
 extern "c" fn darth_audio_fd(audio: *Audio) c_int;
 extern "c" fn darth_audio_dispatch(audio: *Audio) c_int;
+extern "c" fn darth_audio_step(audio: *Audio, delta_percent: c_int) c_int;
+extern "c" fn darth_audio_toggle_mute(audio: *Audio) c_int;
 extern "c" fn darth_status_create() ?*System;
 extern "c" fn darth_status_destroy(system: ?*System) void;
 extern "c" fn darth_status_fd(system: *System) c_int;
@@ -173,6 +175,18 @@ pub const Live = struct {
         return self.dnd_on;
     }
 
+    /// Adjusts the default sink volume by delta_percent; no-op without audio.
+    pub fn volumeStep(self: *Live, delta: i32) void {
+        const audio = self.audio orelse return;
+        _ = darth_audio_step(audio, @intCast(delta));
+    }
+
+    /// Toggles the default sink mute state; no-op without audio.
+    pub fn volumeToggleMute(self: *Live) void {
+        const audio = self.audio orelse return;
+        _ = darth_audio_toggle_mute(audio);
+    }
+
     /// Samples system stats on demand; keeps the previous sample on error.
     pub fn sampleStats(self: *Live) void {
         const state = if (self.stats_state) |*s| s else return;
@@ -266,6 +280,15 @@ test "sampleStats reads values when the state is available" {
     try std.testing.expect(state.stats.ram_used_kb <= state.stats.ram_total_kb);
     try std.testing.expect(state.stats.disk_pct <= 100);
     try std.testing.expectEqual(@as(usize, 0), state.revision);
+}
+
+test "volume controls are inert without an audio service" {
+    var state: Live = .{};
+    state.revision = 3;
+    state.volumeStep(5);
+    state.volumeStep(-5);
+    state.volumeToggleMute();
+    try std.testing.expectEqual(@as(usize, 3), state.revision);
 }
 
 test "notify wrappers are inert without a service" {
