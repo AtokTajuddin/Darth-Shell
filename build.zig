@@ -11,10 +11,41 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
 
+    // Generate Wayland protocol headers + glue from vendored XML.
+    const mkdir = b.addSystemCommand(&.{ "mkdir", "-p", "zig-out/proto" });
+    const protos = [_]struct { xml: []const u8, base: []const u8 }{
+        .{ .xml = "protocols/wayland.xml", .base = "wayland" },
+        .{ .xml = "protocols/xdg-shell.xml", .base = "xdg-shell" },
+        .{ .xml = "protocols/wlr-layer-shell-unstable-v1.xml", .base = "wlr-layer-shell-unstable-v1" },
+    };
+    var gens: [6]*std.Build.Step.Run = undefined;
+    var gen_idx: usize = 0;
+    for (protos, 0..) |p, i| {
+        const hdr = b.addSystemCommand(&.{ "wayland-scanner", "client-header", p.xml, b.fmt("zig-out/proto/{s}-client-protocol.h", .{p.base}) });
+        const code = b.addSystemCommand(&.{ "wayland-scanner", "private-code", p.xml, b.fmt("zig-out/proto/{s}-private-code.c", .{p.base}) });
+        hdr.step.dependOn(&mkdir.step);
+        code.step.dependOn(&mkdir.step);
+        gens[gen_idx] = hdr;
+        gen_idx += 1;
+        gens[gen_idx] = code;
+        gen_idx += 1;
+    }
+
+    mod.addIncludePath(b.path("zig-out/proto"));
+    mod.addCSourceFiles(.{ .files = &.{
+        "zig-out/proto/wayland-private-code.c",
+        "zig-out/proto/xdg-shell-private-code.c",
+        "zig-out/proto/wlr-layer-shell-unstable-v1-private-code.c",
+        "src/wl/shim.c",
+    }, .flags = &.{} });
+    mod.linkSystemLibrary("wayland-client", .{});
+
     const exe = b.addExecutable(.{ .name = "darth", .root_module = mod });
+    for (gens) |g| exe.step.dependOn(&g.step);
     b.installArtifact(exe);
 
     const tests = b.addTest(.{ .root_module = mod });
+    for (gens) |g| tests.step.dependOn(&g.step);
     const run_tests = b.addRunArtifact(tests);
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_tests.step);

@@ -16,6 +16,8 @@ pub fn main(init: std.process.Init) !void {
     std.process.exit(1);
 }
 
+test { _ = @import("wl/protocols.zig"); }
+
 test "version string" {
     try std.testing.expectEqualStrings("darth 0.1.0-m0", version_string);
 }
