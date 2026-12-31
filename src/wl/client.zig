@@ -51,6 +51,12 @@ pub const Session = struct {
     g: Globals = .{},
     output_states: [MAX_OUTPUTS]OutputState = @splat(OutputState{}),
     closed: bool = false,
+    /// Registry names of the bound required globals (0 = not bound).
+    compositor_name: u32 = 0,
+    shm_name: u32 = 0,
+    layer_shell_name: u32 = 0,
+    /// Registry name of the wl_output bound into each output slot (0 = hole).
+    output_names: [MAX_OUTPUTS]u32 = @splat(0),
 
     fn global(data: ?*anyopaque, registry_opt: ?*p.wl_registry, name: u32, iface: [*:0]const u8, version: u32) callconv(.c) void {
         const self: *Session = @ptrCast(@alignCast(data.?));
@@ -61,18 +67,21 @@ pub const Session = struct {
             if (bind(registry, name, p.darth_iface_wl_compositor(), v)) |proxy| {
                 self.g.compositor = @ptrCast(proxy);
                 self.g.compositor_version = v;
+                self.compositor_name = name;
             }
         } else if (std.mem.eql(u8, iface_name, "wl_shm")) {
             const v = minVersion(version, 1);
             if (bind(registry, name, p.darth_iface_wl_shm(), v)) |proxy| {
                 self.g.shm = @ptrCast(proxy);
                 self.g.shm_version = v;
+                self.shm_name = name;
             }
         } else if (std.mem.eql(u8, iface_name, "zwlr_layer_shell_v1")) {
             const v = minVersion(version, 4);
             if (bind(registry, name, p.darth_iface_layer_shell(), v)) |proxy| {
                 self.g.layer_shell = proxy;
                 self.g.layer_shell_version = v;
+                self.layer_shell_name = name;
             }
         } else if (std.mem.eql(u8, iface_name, "wl_output")) {
             if (self.g.output_count >= MAX_OUTPUTS) return;
@@ -81,16 +90,43 @@ pub const Session = struct {
                 const out: *p.wl_output = @ptrCast(proxy);
                 const idx = self.g.output_count;
                 self.g.outputs[idx] = out;
+                self.output_names[idx] = name;
                 self.g.output_count += 1;
                 _ = p.wl_proxy_add_listener(@ptrCast(out), @ptrCast(&output_listener), &self.output_states[idx]);
             }
         }
     }
 
+    /// A removed global leaves a null hole in `outputs` (indices are never
+    /// reused) so its OutputState cannot leak into a later output. Removing a
+    /// required global tears the shell down cleanly via `closed`.
     fn globalRemove(data: ?*anyopaque, registry: ?*p.wl_registry, name: u32) callconv(.c) void {
-        _ = data;
         _ = registry;
-        _ = name;
+        if (name == 0) return;
+        const self: *Session = @ptrCast(@alignCast(data.?));
+        if (self.compositor_name != 0 and name == self.compositor_name) {
+            self.compositor_name = 0;
+            self.g.compositor = null;
+            self.closed = true;
+        }
+        if (self.shm_name != 0 and name == self.shm_name) {
+            self.shm_name = 0;
+            self.g.shm = null;
+            self.closed = true;
+        }
+        if (self.layer_shell_name != 0 and name == self.layer_shell_name) {
+            self.layer_shell_name = 0;
+            self.g.layer_shell = null;
+            self.closed = true;
+        }
+        var i: usize = 0;
+        while (i < self.g.output_count) : (i += 1) {
+            if (self.output_names[i] != 0 and self.output_names[i] == name) {
+                self.g.outputs[i] = null;
+                self.output_names[i] = 0;
+                self.output_states[i] = .{};
+            }
+        }
     }
 
     fn onGeometry(data: ?*anyopaque, out: ?*p.wl_output, x: i32, y: i32, pw: i32, ph: i32, subpixel: i32, make: [*:0]const u8, model: [*:0]const u8, transform: i32) callconv(.c) void {
@@ -153,6 +189,101 @@ const output_listener = OutputListener{
     .name = Session.onName,
     .description = Session.onDescription,
 };
+
+test "output listener: mode, scale, done, name and no-op events" {
+    var s: Session = .{ .display = undefined };
+    const st: *OutputState = &s.output_states[0];
+    try std.testing.expect(output_listener.geometry != null);
+    try std.testing.expect(output_listener.mode != null);
+    try std.testing.expect(output_listener.done != null);
+    try std.testing.expect(output_listener.scale != null);
+    try std.testing.expect(output_listener.name != null);
+    try std.testing.expect(output_listener.description != null);
+
+    // WL_OUTPUT_MODE_CURRENT (flag 1) updates the stored size.
+    output_listener.mode.?(st, null, 1, 1920, 1080, 60000);
+    try std.testing.expectEqual(@as(i32, 1920), st.width);
+    try std.testing.expectEqual(@as(i32, 1080), st.height);
+    // Non-current modes are ignored.
+    output_listener.mode.?(st, null, 0, 3840, 2160, 60000);
+    try std.testing.expectEqual(@as(i32, 1920), st.width);
+    try std.testing.expectEqual(@as(i32, 1080), st.height);
+
+    output_listener.scale.?(st, null, 2);
+    try std.testing.expectEqual(@as(u32, 2), st.scale);
+    output_listener.scale.?(st, null, 0);
+    try std.testing.expectEqual(@as(u32, 2), st.scale);
+
+    output_listener.done.?(st, null);
+    output_listener.done.?(st, null);
+    try std.testing.expectEqual(@as(u32, 2), st.done_count);
+
+    output_listener.name.?(st, null, "DP-3");
+    try std.testing.expectEqual(@as(usize, 4), st.name_len);
+    try std.testing.expectEqualStrings("DP-3", st.name_buf[0..st.name_len]);
+
+    // Over-long names are truncated to name_buf without overflowing.
+    const long_name = "HDMI-A-1-very-long-output-name-0123456789";
+    output_listener.name.?(st, null, long_name);
+    try std.testing.expectEqual(st.name_buf.len, st.name_len);
+    try std.testing.expectEqualStrings(long_name[0..st.name_buf.len], st.name_buf[0..]);
+
+    // Geometry and description are accepted without changing state or crashing.
+    output_listener.geometry.?(st, null, 0, 0, 600, 340, 0, "Mango", "virtual", 0);
+    output_listener.description.?(st, null, "Virtual output");
+    try std.testing.expectEqual(@as(i32, 1920), st.width);
+    try std.testing.expectEqual(@as(i32, 1080), st.height);
+}
+
+test "global_remove: unknown name is a no-op" {
+    var s: Session = .{ .display = undefined };
+    registry_listener.global_remove.?(&s, null, 42);
+    try std.testing.expect(!s.closed);
+}
+
+test "global_remove: removing an output name clears its slot and state" {
+    var s: Session = .{ .display = undefined };
+    const out: *p.wl_output = @ptrFromInt(0x1000);
+    s.g.outputs[0] = out;
+    s.g.outputs[1] = out;
+    s.g.output_count = 2;
+    s.output_names[0] = 9;
+    s.output_names[1] = 10;
+    s.output_states[0] = .{ .width = 1920, .height = 1080, .scale = 2, .done_count = 3 };
+    registry_listener.global_remove.?(&s, null, 9);
+    try std.testing.expect(s.g.outputs[0] == null);
+    try std.testing.expect(s.g.outputs[1] != null);
+    try std.testing.expectEqual(@as(u32, 0), s.output_names[0]);
+    try std.testing.expectEqual(@as(u32, 10), s.output_names[1]);
+    // The list keeps null holes; the removed OutputState is reset.
+    try std.testing.expectEqual(@as(usize, 2), s.g.output_count);
+    try std.testing.expectEqual(@as(i32, 0), s.output_states[0].width);
+    try std.testing.expectEqual(@as(u32, 1), s.output_states[0].scale);
+    try std.testing.expect(!s.closed);
+}
+
+test "global_remove: required globals clear pointer and close the session" {
+    var sc: Session = .{ .display = undefined };
+    sc.g.compositor = @ptrFromInt(0x1000);
+    sc.compositor_name = 5;
+    registry_listener.global_remove.?(&sc, null, 5);
+    try std.testing.expect(sc.g.compositor == null);
+    try std.testing.expect(sc.closed);
+
+    var ss: Session = .{ .display = undefined };
+    ss.g.shm = @ptrFromInt(0x2000);
+    ss.shm_name = 6;
+    registry_listener.global_remove.?(&ss, null, 6);
+    try std.testing.expect(ss.g.shm == null);
+    try std.testing.expect(ss.closed);
+
+    var sl: Session = .{ .display = undefined };
+    sl.g.layer_shell = @ptrFromInt(0x3000);
+    sl.layer_shell_name = 7;
+    registry_listener.global_remove.?(&sl, null, 7);
+    try std.testing.expect(sl.g.layer_shell == null);
+    try std.testing.expect(sl.closed);
+}
 
 pub fn connect() !*p.wl_display {
     return p.wl_display_connect(null) orelse error.WaylandConnectFailed;

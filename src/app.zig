@@ -7,7 +7,9 @@ const bar = @import("shell/bar.zig");
 
 extern "c" fn darth_epoll_create() c_int;
 extern "c" fn darth_epoll_add(epfd: c_int, fd: c_int) c_int;
-extern "c" fn darth_epoll_wait(epfd: c_int, out_fds: [*]c_int, max: c_int) c_int;
+extern "c" fn darth_epoll_set_out(epfd: c_int, fd: c_int, on: c_int) c_int;
+extern "c" fn darth_epoll_wait_events(epfd: c_int, out_fds: [*]c_int, out_events: [*]c_int, max: c_int) c_int;
+extern "c" fn darth_errno_is_again() c_int;
 extern "c" fn darth_signalfd_create() c_int;
 extern "c" fn darth_signalfd_drain(fd: c_int) c_int;
 extern "c" fn close(fd: c_int) c_int;
@@ -161,6 +163,19 @@ const BarSurface = struct {
 const layer_listener = LayerSurfaceListener{ .configure = BarSurface.onConfigure, .closed = BarSurface.onClosed };
 const callback_listener = CallbackListener{ .done = BarSurface.onFrameDone };
 
+/// Readiness bit reported by darth_epoll_wait_events() for readable fds
+/// (EPOLLIN, and EPOLLHUP/EPOLLERR which must also bounce the loop).
+const EV_READ: c_int = 1;
+
+/// Loop transition for a wl_display_flush() result. A negative result with
+/// EAGAIN means the socket buffer is full: wait for EPOLLOUT instead of spinning.
+pub const FlushOutcome = enum { ok, wait_writable, fatal };
+
+pub fn flushOutcome(res: i32, eagain: bool) FlushOutcome {
+    if (res >= 0) return .ok;
+    return if (eagain) .wait_writable else .fatal;
+}
+
 pub const App = struct {
     session: *client.Session,
     slots: [client.MAX_OUTPUTS]BarSurface = @splat(BarSurface{}),
@@ -208,16 +223,40 @@ pub const App = struct {
         if (darth_epoll_add(ep_fd, wl_fd) != 0) return error.EpollAddFailed;
         if (darth_epoll_add(ep_fd, sig_fd) != 0) return error.EpollAddFailed;
 
-        while (!self.session.closed and !self.quit) {
+        var out_armed = false;
+        run: while (!self.session.closed and !self.quit) {
             if (wl.wl_display_prepare_read(display) != 0) {
                 // Events already queued: dispatch them before sleeping.
                 if (wl.wl_display_dispatch_pending(display) < 0) break;
                 continue;
             }
-            _ = wl.wl_display_flush(display);
+            // Flush outgoing requests. EAGAIN arms EPOLLOUT so the next wakeup
+            // retries the flush here; a completed/fatal flush disarms it.
+            const flush_res = wl.wl_display_flush(display);
+            switch (flushOutcome(flush_res, darth_errno_is_again() != 0)) {
+                .ok => if (out_armed) {
+                    if (darth_epoll_set_out(ep_fd, wl_fd, 0) != 0) {
+                        wl.wl_display_cancel_read(display);
+                        break :run;
+                    }
+                    out_armed = false;
+                },
+                .wait_writable => if (!out_armed) {
+                    if (darth_epoll_set_out(ep_fd, wl_fd, 1) != 0) {
+                        wl.wl_display_cancel_read(display);
+                        break :run;
+                    }
+                    out_armed = true;
+                },
+                .fatal => {
+                    wl.wl_display_cancel_read(display);
+                    break :run;
+                },
+            }
 
             var fds: [8]c_int = undefined;
-            const n = darth_epoll_wait(ep_fd, @ptrCast(&fds), @intCast(fds.len));
+            var evs: [8]c_int = undefined;
+            const n = darth_epoll_wait_events(ep_fd, @ptrCast(&fds), @ptrCast(&evs), @intCast(fds.len));
             if (n < 0) {
                 wl.wl_display_cancel_read(display);
                 break;
@@ -226,12 +265,14 @@ pub const App = struct {
             var sig_ready = false;
             var i: usize = 0;
             while (i < @as(usize, @intCast(n))) : (i += 1) {
-                if (fds[i] == wl_fd) wl_ready = true;
+                if (fds[i] == wl_fd and (evs[i] & EV_READ) != 0) wl_ready = true;
                 if (fds[i] == sig_fd) sig_ready = true;
             }
             if (wl_ready) {
                 if (wl.wl_display_read_events(display) < 0) break;
             } else {
+                // No readable data (e.g. EPOLLOUT-only wakeup): cancel the
+                // prepared read; the loop top retries the flush.
                 wl.wl_display_cancel_read(display);
             }
             if (sig_ready) {
@@ -243,3 +284,11 @@ pub const App = struct {
         }
     }
 };
+
+test "flushOutcome: success is ok, EAGAIN waits for writable, other errors are fatal" {
+    try std.testing.expectEqual(FlushOutcome.ok, flushOutcome(0, false));
+    try std.testing.expectEqual(FlushOutcome.ok, flushOutcome(0, true));
+    try std.testing.expectEqual(FlushOutcome.ok, flushOutcome(1, false));
+    try std.testing.expectEqual(FlushOutcome.wait_writable, flushOutcome(-1, true));
+    try std.testing.expectEqual(FlushOutcome.fatal, flushOutcome(-1, false));
+}
