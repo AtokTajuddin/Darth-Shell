@@ -1,0 +1,41 @@
+#!/bin/sh
+# Conventional Commits + no AI co-author trailers (Darth Shell).
+# Install once per clone: git config core.hooksPath .githooks
+set -u
+msg_file="$1"
+[ -f "$msg_file" ] || exit 0
+
+first_line="$(head -n 1 "$msg_file")"
+len=${#first_line}
+
+if [ "$len" -eq 0 ]; then
+    echo "commit-msg: empty commit message" >&2
+    exit 1
+fi
+
+if [ "$len" -gt 72 ]; then
+    echo "commit-msg: header is $len characters (max 72)" >&2
+    echo "  $first_line" >&2
+    exit 1
+fi
+
+pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .+'
+if ! printf '%s\n' "$first_line" | grep -Eq "$pattern"; then
+    echo "commit-msg: header must be Conventional Commits:" >&2
+    echo "  <type>(optional-scope): <description>" >&2
+    echo "  types: feat fix docs style refactor perf test build ci chore revert" >&2
+    echo "  got: $first_line" >&2
+    exit 1
+fi
+
+if grep -Eiq '^[[:space:]]*co-authored-by:' "$msg_file"; then
+    echo "commit-msg: Co-authored-by trailers are not allowed (no AI co-author attribution)" >&2
+    exit 1
+fi
+
+if grep -Eiq '^[[:space:]]*(generated-by|assisted-by):' "$msg_file"; then
+    echo "commit-msg: Generated-by/Assisted-by trailers are not allowed" >&2
+    exit 1
+fi
+
+exit 0

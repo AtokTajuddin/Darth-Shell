@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libwayland-bin libpixman-1-dev xz-utils
+
+      - name: Install Zig 0.17.1
+        run: |
+          curl -sSL -o zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz" | sha256sum -c -
+          mkdir -p "$HOME/.local/zig/0.17.1"
+          tar -xJf zig.tar.xz -C "$HOME/.local/zig/0.17.1" --strip-components=1
+          echo "$HOME/.local/zig/0.17.1" >> "$GITHUB_PATH"
+
+      - name: Unit tests
+        run: zig build test
+
+      - name: Build
+        run: zig build

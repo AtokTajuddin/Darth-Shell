@@ -1,2 +1,6 @@
 zig-out/
 .zig-cache/
+
+# internal agentic notes (local only, never committed)
+docs/superpowers/
+docs/reviews/
