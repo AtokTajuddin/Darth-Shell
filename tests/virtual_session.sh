@@ -43,7 +43,7 @@ kill_tagged() {
         _pid="${_p#/proc/}"
         [ "$_pid" = "$$" ] && continue
         _comm=""
-        read -r _comm < "$_p/comm" 2>/dev/null || true
+        { read -r _comm < "$_p/comm"; } 2>/dev/null || true
         case "$_comm" in
             darth|mango|mmsg|grim|timeout|strace) ;;
             *) continue ;;
