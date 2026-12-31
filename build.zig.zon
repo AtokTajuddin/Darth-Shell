@@ -1,0 +1,7 @@
+.{
+    .name = .darth,
+    .version = "0.1.0",
+    .fingerprint = 0x76455f50f6ccda38,
+    .minimum_zig_version = "0.17.1",
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Darth Shell — UI recommendation v3</title>
+<style>
+:root{
+  --glass: rgba(15,18,27,.58); --glass-2: rgba(15,18,27,.72);
+  --stroke: rgba(255,255,255,.10); --stroke-2: rgba(255,255,255,.16);
+  --text:#eef0f6; --text-2:rgba(238,240,246,.64); --text-3:rgba(238,240,246,.40);
+  --accent:#c9b8ff; --accent-2:#a78bfa; --on-accent:#1b1433; --danger:#ff9a9a;
+  --r-island:13px; --r-panel:24px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#05070b;color:var(--text);font-family:'Inter','Noto Sans','DejaVu Sans',sans-serif;-webkit-font-smoothing:antialiased}
+.page{width:1660px;margin:0 auto;padding:34px 0 70px;display:flex;flex-direction:column;gap:26px}
+.head{padding:0 30px 6px}
+.head h1{margin:0 0 6px;font-size:22px;font-weight:650;letter-spacing:.01em}
+.head p{margin:0;font-size:13px;color:var(--text-3)}
+.cap{display:flex;justify-content:space-between;align-items:baseline;padding:0 36px;margin-bottom:-10px}
+.cap h2{margin:0;font-size:14px;font-weight:600;letter-spacing:.03em}
+.cap span{font-size:12px;color:var(--text-3)}
+.screen{position:relative;width:1600px;height:1000px;margin:0 auto;border-radius:20px;overflow:hidden;
+  box-shadow:0 30px 90px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.07)}
+.wp{position:absolute;inset:0;background:
+  radial-gradient(95% 44% at 50% 76%, rgba(255,190,124,.95) 0%, rgba(255,152,112,.55) 22%, rgba(255,140,110,0) 56%),
+  linear-gradient(180deg,#04102b 0%, #082a58 15%, #0b4f8a 29%, #1a7fb5 41%, #66c3da 54%, #ffd7ad 66%, #ffad7e 69%, #10304a 69.3%, #0a1a2b 78%, #06101c 100%);}
+.wp::before{content:"";position:absolute;inset:0;background:
+  radial-gradient(34% 10% at 18% 17%, rgba(3,12,28,.62), transparent 70%),
+  radial-gradient(30% 9% at 74% 11%, rgba(3,12,28,.55), transparent 70%),
+  radial-gradient(26% 8% at 52% 26%, rgba(3,12,28,.42), transparent 70%),
+  radial-gradient(46% 12% at 84% 34%, rgba(4,20,40,.38), transparent 72%),
+  radial-gradient(40% 10% at 10% 38%, rgba(4,20,40,.34), transparent 72%);}
+.wp::after{content:"";position:absolute;left:0;right:0;top:69%;height:2px;background:linear-gradient(90deg,transparent,rgba(255,220,180,.55),transparent)}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+/* bar */
+.bar{position:absolute;top:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:center;z-index:5}
+.grp{display:flex;align-items:center;gap:8px}
+.island{height:36px;display:inline-flex;align-items:center;gap:8px;padding:0 11px;font-size:12.5px;
+  background:var(--glass);border:1px solid var(--stroke);border-radius:var(--r-island);
+  -webkit-backdrop-filter:blur(18px) saturate(1.45);backdrop-filter:blur(18px) saturate(1.45);
+  box-shadow:0 8px 26px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.07);white-space:nowrap}
+.island.btn{width:36px;padding:0;justify-content:center}
+.win-title{color:var(--text-2);font-weight:500}
+.win-title b{color:var(--text);font-weight:600}
+.tags{gap:7px;padding:0 13px}
+.tag{width:8px;height:8px;border-radius:99px;background:rgba(255,255,255,.26)}
+.tag.occ{background:rgba(255,255,255,.5)}
+.tag.active{width:24px;background:linear-gradient(90deg,var(--accent),#e4d9ff);box-shadow:0 0 12px rgba(201,184,255,.65)}
+.art{width:22px;height:22px;border-radius:6px;background:linear-gradient(135deg,#8b5cf6,#ec4899 55%,#f59e0b);flex:none}
+.mtxt{display:flex;flex-direction:column;line-height:1.15}
+.mtxt b{font-size:12px;font-weight:600}
+.mtxt span{font-size:10.5px;color:var(--text-3)}
+.mctl{display:flex;align-items:center;gap:6px;margin-left:4px;color:var(--text-2)}
+.clock b{font-variant-numeric:tabular-nums;font-weight:650}
+.clock span{color:var(--text-2)}
+.clock .dot{width:3px;height:3px;border-radius:99px;background:var(--text-3)}
+.tray{gap:11px;padding:0 12px;color:var(--text-2)}
+.tray .hi{color:var(--text)}
+.badge{position:relative;display:inline-flex}
+.badge i{position:absolute;top:-4px;right:-5px;min-width:13px;height:13px;padding:0 3px;border-radius:99px;background:var(--accent);color:var(--on-accent);font-size:9px;font-weight:700;font-style:normal;display:grid;place-items:center}
+/* dock */
+.dock{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:flex-end;gap:8px;
+  padding:10px 12px;border-radius:24px;background:rgba(15,18,27,.5);border:1px solid var(--stroke);
+  -webkit-backdrop-filter:blur(20px) saturate(1.4);backdrop-filter:blur(20px) saturate(1.4);
+  box-shadow:0 18px 50px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.07)}
+.di{position:relative;width:44px;height:44px;border-radius:13px;display:grid;place-items:center;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.22), 0 4px 12px rgba(0,0,0,.3)}
+.di::after{content:"";position:absolute;bottom:-7px;left:50%;width:4px;height:4px;border-radius:99px;transform:translateX(-50%);background:transparent}
+.di.run::after{background:rgba(255,255,255,.55)}
+.di.focus::after{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.di .ic{width:22px;height:22px;stroke-width:1.6}
+.sep{width:1px;height:30px;margin:0 4px 7px;background:rgba(255,255,255,.12)}
+.di.files{background:linear-gradient(150deg,#60a5fa,#3b82f6)}
+.di.web{background:linear-gradient(150deg,#38bdf8,#0ea5e9)}
+.di.code{background:linear-gradient(150deg,#a78bfa,#7c3aed)}
+.di.term{background:linear-gradient(150deg,#1f2937,#0b1220);border:1px solid rgba(255,255,255,.14)}
+.di.music{background:linear-gradient(150deg,#fb7185,#e11d48)}
+.di.gear{background:linear-gradient(150deg,#94a3b8,#475569)}
+.di.trash{background:linear-gradient(150deg,#64748b,#334155)}
+/* dashboard */
+.dash{position:absolute;top:62px;right:14px;width:780px;padding:16px;border-radius:var(--r-panel);
+  background:var(--glass-2);border:1px solid var(--stroke-2);
+  -webkit-backdrop-filter:blur(28px) saturate(1.5);backdrop-filter:blur(28px) saturate(1.5);
+  box-shadow:0 30px 70px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.08);z-index:6;
+  display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.col{display:flex;flex-direction:column;gap:10px;min-width:0}
+.cc-head{display:flex;align-items:center;gap:10px;margin-bottom:2px}
+.ava{width:36px;height:36px;border-radius:99px;background:linear-gradient(135deg,var(--accent),#7c3aed);display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--on-accent)}
+.cc-head b{display:block;font-size:13.5px;font-weight:650}
+.cc-head span{display:block;font-size:11.5px;color:var(--text-3)}
+.cc-head .ic{margin-left:auto;color:var(--text-2)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.tile{height:56px;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.06);
+  padding:8px 9px;display:flex;flex-direction:column;justify-content:space-between;font-size:10.5px;color:var(--text-2)}
+.tile b{font-weight:600;color:var(--text);font-size:11px}
+.tile.on{background:linear-gradient(140deg,var(--accent),#b49bff);border-color:transparent;color:var(--on-accent)}
+.tile.on b{color:var(--on-accent)}
+.tile.danger{background:rgba(255,120,120,.14);border-color:rgba(255,120,120,.22);color:var(--danger)}
+.tile.danger b{color:var(--danger)}
+.sl{display:flex;align-items:center;gap:10px;color:var(--text-2)}
+.sl .track{position:relative;flex:1;height:26px;border-radius:10px;background:rgba(255,255,255,.07);overflow:hidden}
+.sl .fill{position:absolute;inset:0 auto 0 0;border-radius:10px;background:linear-gradient(90deg,rgba(201,184,255,.55),rgba(201,184,255,.85))}
+.sl .val{position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:11px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.card{display:flex;align-items:center;gap:10px;padding:10px;border-radius:16px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.06)}
+.card .art{width:42px;height:42px;border-radius:11px}
+.card .ct{flex:1;min-width:0}
+.card .ct b{display:block;font-size:12.5px;font-weight:600}
+.card .ct span{display:block;font-size:11px;color:var(--text-3)}
+.card .mctl{color:var(--text)}
+/* calendar */
+.cal{padding:12px;border-radius:16px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.06)}
+.cal-head{display:flex;align-items:baseline;margin-bottom:8px;font-size:12px;font-weight:600}
+.cal-head span{margin-left:auto;font-size:10.5px;color:var(--text-3);font-weight:500}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);row-gap:3px;text-align:center;font-size:11px;font-variant-numeric:tabular-nums}
+.cal-grid .wd{font-size:9.5px;color:var(--text-3);letter-spacing:.05em;padding-bottom:3px;font-weight:600}
+.cal-grid .d{position:relative;height:24px;line-height:24px;border-radius:8px;color:var(--text-2)}
+.cal-grid .d.o{color:rgba(238,240,246,.22)}
+.cal-grid .d.t{background:linear-gradient(140deg,var(--accent),#b49bff);color:var(--on-accent);font-weight:700}
+.cal-grid .d.ev::after{content:"";position:absolute;left:50%;bottom:2px;width:3px;height:3px;border-radius:99px;background:var(--accent);transform:translateX(-50%)}
+/* stats */
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{padding:9px 10px;border-radius:13px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.06)}
+.stat .sh{display:flex;justify-content:space-between;align-items:baseline;font-size:10.5px;color:var(--text-3);margin-bottom:7px}
+.stat .sh b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums;font-size:11px}
+.stat .bar{height:4px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+.stat .bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--accent-2),var(--accent))}
+/* notifications */
+.nhead{display:flex;align-items:center;margin:2px 2px 0;font-size:12px;font-weight:600}
+.nhead .dnd{margin-left:auto;display:inline-flex;align-items:center;gap:5px;font-size:10.5px;font-weight:500;color:var(--text-2);padding:4px 8px;border-radius:9px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.07)}
+.nhead .dnd .ic{width:12px;height:12px}
+.nrow{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:13px;background:rgba(255,255,255,.045)}
+.nrow i{width:8px;height:8px;border-radius:99px;flex:none}
+.nrow div{flex:1;min-width:0}
+.nrow b{display:block;font-size:11.5px}
+.nrow span{display:block;font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nrow em{font-size:10.5px;color:var(--text-3);font-style:normal}
+/* launcher */
+.dim{position:absolute;inset:0;background:rgba(4,7,13,.42);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:4}
+.launch{position:absolute;left:50%;top:120px;transform:translateX(-50%);width:640px;z-index:6;display:flex;flex-direction:column;gap:10px}
+.search{height:54px;display:flex;align-items:center;gap:12px;padding:0 16px;border-radius:18px;background:var(--glass-2);border:1px solid var(--stroke-2);
+  -webkit-backdrop-filter:blur(28px);backdrop-filter:blur(28px);box-shadow:0 24px 60px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);font-size:14.5px;color:var(--text-2)}
+.search .ic{width:18px;height:18px;color:var(--text-2)}
+.search kbd{margin-left:auto;font:inherit;font-size:10.5px;padding:3px 7px;border-radius:7px;background:rgba(255,255,255,.08);color:var(--text-3)}
+.results{padding:8px;border-radius:20px;background:var(--glass-2);border:1px solid var(--stroke-2);
+  -webkit-backdrop-filter:blur(28px);backdrop-filter:blur(28px);box-shadow:0 24px 60px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08)}
+.row{display:flex;align-items:center;gap:12px;height:48px;padding:0 10px;border-radius:12px;font-size:13px}
+.row .ri{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#fff}
+.row .ri .ic{width:16px;height:16px}
+.row b{font-weight:600;font-size:13px}
+.row span{color:var(--text-3);font-size:12px;margin-left:auto}
+.row.sel{background:rgba(201,184,255,.16);box-shadow:inset 0 0 0 1px rgba(201,184,255,.28)}
+.row.sel b{color:#efe9ff}
+.hint{display:flex;justify-content:center;gap:16px;font-size:11px;color:rgba(238,240,246,.6);margin-top:2px;text-shadow:0 1px 6px rgba(0,0,0,.5)}
+/* toast + osd */
+.toast{position:absolute;top:62px;right:14px;width:344px;padding:12px;border-radius:18px;background:var(--glass-2);border:1px solid var(--stroke-2);
+  -webkit-backdrop-filter:blur(26px) saturate(1.4);backdrop-filter:blur(26px) saturate(1.4);box-shadow:0 20px 50px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);z-index:6;display:flex;gap:10px;align-items:flex-start}
+.toast .ti{width:30px;height:30px;border-radius:9px;background:linear-gradient(140deg,#818cf8,#5865f2);display:grid;place-items:center;flex:none;color:#fff}
+.toast .ti .ic{width:16px;height:16px}
+.toast b{font-size:12px}
+.toast p{margin:2px 0 0;font-size:11.5px;color:var(--text-2);line-height:1.35}
+.toast em{display:block;margin-top:4px;font-size:10.5px;color:var(--text-3);font-style:normal}
+.osd{position:absolute;left:50%;bottom:104px;transform:translateX(-50%);width:250px;padding:11px 14px;border-radius:18px;background:var(--glass-2);border:1px solid var(--stroke-2);
+  -webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);display:flex;align-items:center;gap:10px;z-index:6;box-shadow:0 16px 40px rgba(0,0,0,.4)}
+.osd .track{position:relative;flex:1;height:8px;border-radius:99px;background:rgba(255,255,255,.1)}
+.osd .track i{position:absolute;left:0;top:0;bottom:0;width:65%;border-radius:99px;background:linear-gradient(90deg,var(--accent-2),var(--accent))}
+.osd b{font-size:11.5px;font-variant-numeric:tabular-nums}
+
+/* settings */
+.swin{position:absolute;left:50%;top:104px;transform:translateX(-50%);width:1180px;height:760px;border-radius:26px;overflow:hidden;
+  background:var(--glass-2);border:1px solid var(--stroke-2);-webkit-backdrop-filter:blur(30px) saturate(1.5);backdrop-filter:blur(30px) saturate(1.5);
+  box-shadow:0 40px 100px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.08);z-index:6;display:grid;grid-template-columns:232px 1fr}
+.snav{padding:16px 12px;border-right:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:2px}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 8px 14px;margin-bottom:2px}
+.logo{width:30px;height:30px;border-radius:10px;background:linear-gradient(140deg,var(--accent),#7c3aed);display:grid;place-items:center;color:var(--on-accent);font-weight:800;font-size:14px}
+.brand b{display:block;font-size:12.5px;font-weight:650}
+.brand span{display:block;font-size:10px;color:var(--text-3)}
+.nv{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:10px;font-size:12.5px;color:var(--text-2);font-weight:500}
+.nv .ic{width:15px;height:15px}
+.nv.on{background:rgba(201,184,255,.16);color:#efe9ff;box-shadow:inset 0 0 0 1px rgba(201,184,255,.22)}
+.nv em{margin-left:auto;font-style:normal;font-size:9.5px;padding:1px 6px;border-radius:99px;background:rgba(201,184,255,.2);color:var(--accent)}
+.note{margin-top:auto;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,.045);font-size:10.5px;color:var(--text-3);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.note kbd{font:inherit;font-size:10px;padding:1px 5px;border-radius:5px;background:rgba(255,255,255,.09);color:var(--text-2)}
+.scontent{padding:20px 22px 16px;display:flex;flex-direction:column;gap:13px;min-width:0;overflow:hidden}
+.shead{display:flex;align-items:center;gap:12px}
+.shead h2{margin:0;font-size:16px;font-weight:650}
+.shead p{margin:2px 0 0;font-size:11.5px;color:var(--text-3)}
+.ssearch{margin-left:auto;height:32px;width:218px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.07);font-size:11.5px;color:var(--text-3);flex:none}
+.ssearch .ic{width:13px;height:13px}
+.ssearch kbd{margin-left:auto;font:inherit;font-size:9.5px;padding:2px 5px;border-radius:5px;background:rgba(255,255,255,.09);color:var(--text-2)}
+.sech{margin:2px 2px -4px;font-size:10px;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3)}
+.presets{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.pre{padding:10px;border-radius:14px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.07);display:flex;flex-direction:column;gap:8px}
+.pre i{display:block;height:34px;border-radius:9px}
+.pre b{font-size:11.5px;font-weight:600;display:flex;align-items:center;gap:6px}
+.pre span{font-size:10px;color:var(--text-3)}
+.pre.on{border-color:rgba(201,184,255,.55);background:rgba(201,184,255,.10);box-shadow:0 0 0 1px rgba(201,184,255,.25)}
+.pre.on b::after{content:"✓";margin-left:auto;font-size:10px;color:var(--accent)}
+.ctrls{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px}
+.ctrl .cl{display:flex;justify-content:space-between;align-items:baseline;font-size:11.5px;color:var(--text-2)}
+.ctrl .cl b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums;font-size:11.5px}
+.track2{position:relative;height:10px;border-radius:99px;background:rgba(255,255,255,.09);margin-top:9px}
+.track2 i{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:linear-gradient(90deg,var(--accent-2),var(--accent))}
+.track2 u{position:absolute;top:50%;width:16px;height:16px;border-radius:99px;background:#fff;transform:translate(-50%,-50%);box-shadow:0 2px 6px rgba(0,0,0,.45)}
+.accentrow{display:flex;align-items:center;gap:10px}
+.accentrow span{font-size:11.5px;color:var(--text-2);width:110px}
+.accentrow .sw2{width:22px;height:22px;border-radius:99px;border:1px solid rgba(255,255,255,.18)}
+.accentrow .sw2.on{box-shadow:0 0 0 2px rgba(15,18,27,.9),0 0 0 4px var(--accent)}
+.rowctl{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.tgl{display:inline-flex;align-items:center;gap:9px;font-size:11.5px;color:var(--text-2);padding:8px 10px;border-radius:11px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.06)}
+.tgl b{color:var(--text);font-weight:600}
+.tg{width:34px;height:20px;border-radius:99px;background:rgba(255,255,255,.16);position:relative;flex:none}
+.tg i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:99px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.tg.on{background:var(--accent)}
+.tg.on i{left:auto;right:3px;background:var(--on-accent)}
+.selpill{display:inline-flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text);padding:8px 11px;border-radius:11px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08)}
+.selpill span{color:var(--text-3);font-size:10.5px}
+.sfoot{margin-top:auto;display:flex;align-items:center;gap:10px;padding-top:12px;border-top:1px solid rgba(255,255,255,.07);font-size:10.5px;color:var(--text-3)}
+.sfoot .btn{margin-left:0}
+.sfoot .btn:first-of-type{margin-left:auto}
+.btn{font-size:11.5px;font-weight:600;padding:8px 14px;border-radius:11px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);color:var(--text);white-space:nowrap}
+.btn.acc{background:linear-gradient(140deg,var(--accent),#b49bff);border-color:transparent;color:var(--on-accent)}
+
+
+/* v4: sidebar 2 grup + system pages */
+.snav{padding:14px 12px 12px}
+.brand{padding:4px 8px 10px;margin-bottom:0}
+.snlabel{margin:8px 10px 3px;font-size:9.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--text-3)}
+.nv{height:30px;font-size:12px}
+.note{margin-top:8px;padding:8px 10px}
+.wbig{display:flex;align-items:center;gap:12px;padding:14px;border-radius:16px;background:rgba(201,184,255,.10);border:1px solid rgba(201,184,255,.28)}
+.wbig .wic{width:40px;height:40px;border-radius:12px;background:linear-gradient(140deg,var(--accent),#b49bff);display:grid;place-items:center;color:var(--on-accent);flex:none}
+.wbig b{display:block;font-size:13px}
+.wbig span{display:block;font-size:11.5px;color:var(--text-3);margin-top:2px}
+.wbig .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.netlist{display:flex;flex-direction:column;gap:6px}
+.netrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:13px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.05)}
+.netrow .nic{width:30px;height:30px;border-radius:9px;background:rgba(255,255,255,.06);display:grid;place-items:center;color:var(--text-2);flex:none}
+.netrow .nic .ic{width:15px;height:15px}
+.netrow .nt{flex:1;min-width:0}
+.netrow .nt b{display:block;font-size:12px;font-weight:600}
+.netrow .nt span{display:block;font-size:10.5px;color:var(--text-3);margin-top:1px}
+.sig{display:flex;align-items:flex-end;gap:2px;height:14px}
+.sig i{width:3px;border-radius:1px;background:rgba(255,255,255,.22)}
+.sig i.on{background:var(--accent)}
+.sig i:nth-child(1){height:4px}.sig i:nth-child(2){height:7px}.sig i:nth-child(3){height:10px}.sig i:nth-child(4){height:14px}
+.nbtn{font-size:11px;font-weight:600;padding:6px 11px;border-radius:9px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1);color:var(--text);white-space:nowrap}
+.nbtn.on{background:rgba(201,184,255,.16);border-color:rgba(201,184,255,.3);color:#efe9ff}
+
+/* tokens */
+.tokens{width:1600px;margin:6px auto 0;display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:14px}
+.tk{padding:16px 18px;border-radius:18px;background:rgba(255,255,255,.035);border:1px solid var(--stroke)}
+.tk h3{margin:0 0 12px;font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--text-3)}
+.sw{display:flex;gap:10px;flex-wrap:wrap}
+.sw div{width:76px}
+.sw i{display:block;height:38px;border-radius:10px;border:1px solid var(--stroke);margin-bottom:6px}
+.sw b{display:block;font-size:10.5px;font-weight:600}
+.sw span{display:block;font-size:10px;color:var(--text-3)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{font-size:11.5px;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.055);border:1px solid var(--stroke);color:var(--text-2)}
+.chip b{color:var(--text);font-weight:600}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="i-grid" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="6" cy="6" r="1.7"/><circle cx="12" cy="6" r="1.7"/><circle cx="18" cy="6" r="1.7"/><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/><circle cx="6" cy="18" r="1.7"/><circle cx="12" cy="18" r="1.7"/><circle cx="18" cy="18" r="1.7"/></g></symbol>
+<symbol id="i-term" viewBox="0 0 24 24"><path d="M5 8l3.2 3.2L5 14.4"/><path d="M11.5 14.5h5.5"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 6v12l-8.5-6zM7 6v12" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M6 6v12l8.5-6zM17 6v12" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12" stroke-width="2.6"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3 9.2a14 14 0 0 1 18 0M6.1 12.6a9 9 0 0 1 11.8 0M9.2 16a4.2 4.2 0 0 1 5.6 0"/><circle cx="12" cy="19" r="1.2" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-bt" viewBox="0 0 24 24"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></symbol>
+<symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 10v4h3l4 4V6l-4 4z"/><path d="M15 9.2a4 4 0 0 1 0 5.6M17.6 6.5a8 8 0 0 1 0 11"/></symbol>
+<symbol id="i-bat" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="8" rx="2"/><path d="M21 10.5v3"/></symbol>
+<symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5.5 13H10l-1 8 7.5-11H12l1-7z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.2a2 2 0 0 0 4 0"/></symbol>
+<symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.4 6.8a8 8 0 1 0 11.2 0"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+<symbol id="i-night" viewBox="0 0 24 24"><path d="M4 18h16M7.5 18a4.5 4.5 0 0 1 9 0M12 5v3M5.6 10.4l1.8 1.8M18.4 10.4l-1.8 1.8"/></symbol>
+<symbol id="i-plane" viewBox="0 0 24 24"><path d="M21 15.5l-8-3V6a1.6 1.6 0 0 0-3.2 0v6.5l-7.8 3v2l7.8-1.6v3.6l-2 1.5V22l3.7-1 3.7 1v-1.5l-2-1.5v-3.6l7.8 1.6z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-shot" viewBox="0 0 24 24"><path d="M6 3v14a1 1 0 0 0 1 1h14M3 6h14a1 1 0 0 1 1 1v14"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M3.8 12h16.4M12 3.8c3 2.6 3 13.8 0 16.4M12 3.8c-3 2.6-3 13.8 0 16.4"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4.5l-4 15"/></symbol>
+<symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor" stroke="none"/><circle cx="16.5" cy="16" r="2.5" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
+</defs></svg>
+
+<div class="page">
+  <div class="head">
+    <h1>Darth Shell — arah visual "Quiet Glass" · rev 3</h1>
+    <p style="color:var(--accent);font-style:italic;font-size:13.5px;margin:0 0 4px">"Where the beauty meets scarcity" — constraints are the material, not a grievance.</p>
+    <p>DMS × Caelestia: dashboard terpadu, Settings Shell + OS lengkap dengan navigasi, toast, OSD, launcher, dock.</p>
+  </div>
+
+  <!-- 01 -->
+  <div class="cap"><h2>01 — Desktop: bar + dock</h2><span>1920×1200 · bar 36px · radius island 13 · dock 44px icon</span></div>
+  <div class="screen">
+    <div class="wp"></div>
+    <div class="bar">
+      <div class="grp"><div class="island btn"><svg class="ic"><use href="#i-grid"/></svg></div>
+        <div class="island"><svg class="ic"><use href="#i-term"/></svg><span class="win-title"><b>foot</b> — ~/Projects/darth-shell</span></div></div>
+      <div class="grp">
+        <div class="island tags"><span class="tag active"></span><span class="tag occ"></span><span class="tag"></span><span class="tag occ"></span><span class="tag"></span><span class="tag"></span></div>
+        <div class="island"><div class="art"></div><div class="mtxt"><b>Love Me</b><span>Backstreet Boys</span></div><div class="mctl"><svg class="ic"><use href="#i-prev"/></svg><svg class="ic"><use href="#i-pause"/></svg><svg class="ic"><use href="#i-next"/></svg></div></div>
+        <div class="island clock"><b>23:40</b><span>Thu · 31 Dec</span><i class="dot"></i><span>25°C</span></div></div>
+      <div class="grp"><div class="island tray">
+        <svg class="ic hi"><use href="#i-wifi"/></svg><svg class="ic"><use href="#i-bt"/></svg>
+        <span class="hi">42%</span><svg class="ic"><use href="#i-vol"/></svg>
+        <span class="hi">8%</span><svg class="ic hi"><use href="#i-bolt"/></svg><svg class="ic"><use href="#i-bat"/></svg>
+        <span class="badge"><svg class="ic"><use href="#i-bell"/></svg><i>3</i></span>
+        <svg class="ic"><use href="#i-power"/></svg></div></div>
+    </div>
+    <div class="dock">
+      <div class="di files"><svg class="ic"><use href="#i-folder"/></svg></div>
+      <div class="di web run"><svg class="ic"><use href="#i-globe"/></svg></div>
+      <div class="di code"><svg class="ic"><use href="#i-code"/></svg></div>
+      <div class="di term focus"><svg class="ic"><use href="#i-term"/></svg></div>
+      <div class="di music run"><svg class="ic"><use href="#i-note"/></svg></div>
+      <div class="di gear"><svg class="ic"><use href="#i-gear"/></svg></div>
+      <div class="sep"></div>
+      <div class="di trash"><svg class="ic"><use href="#i-trash"/></svg></div>
+    </div>
+  </div>
+
+  <!-- 02 DASHBOARD -->
+  <div class="cap"><h2>02 — Dashboard (DMS × Caelestia)</h2><span>panel 780px · 2 kolom · tile 56px · kalender + statistik + notifikasi menyatu</span></div>
+  <div class="screen">
+    <div class="wp"></div>
+    <div class="bar">
+      <div class="grp"><div class="island btn"><svg class="ic"><use href="#i-grid"/></svg></div>
+        <div class="island"><svg class="ic"><use href="#i-term"/></svg><span class="win-title"><b>foot</b> — ~/Projects/darth-shell</span></div></div>
+      <div class="grp">
+        <div class="island tags"><span class="tag active"></span><span class="tag occ"></span><span class="tag"></span><span class="tag occ"></span><span class="tag"></span><span class="tag"></span></div>
+        <div class="island"><div class="art"></div><div class="mtxt"><b>Love Me</b><span>Backstreet Boys</span></div><div class="mctl"><svg class="ic"><use href="#i-prev"/></svg><svg class="ic"><use href="#i-pause"/></svg><svg class="ic"><use href="#i-next"/></svg></div></div>
+        <div class="island clock"><b>23:40</b><span>Thu · 31 Dec</span><i class="dot"></i><span>25°C</span></div></div>
+      <div class="grp"><div class="island tray">
+        <svg class="ic hi"><use href="#i-wifi"/></svg><svg class="ic"><use href="#i-bt"/></svg>
+        <span class="hi">42%</span><svg class="ic"><use href="#i-vol"/></svg>
+        <span class="hi">8%</span><svg class="ic hi"><use href="#i-bolt"/></svg><svg class="ic"><use href="#i-bat"/></svg>
+        <span class="badge"><svg class="ic"><use href="#i-bell"/></svg><i>3</i></span>
+        <svg class="ic"><use href="#i-power"/></svg></div></div>
+    </div>
+
+    <div class="dash">
+      <div class="col">
+        <div class="cc-head">
+          <div class="ava">MS</div>
+          <div><b>m00nspectre</b><span>Thu · 31 Dec · 23:40</span></div>
+          <svg class="ic"><use href="#i-lock"/></svg>
+        </div>
+        <div class="tiles">
+          <div class="tile on"><svg class="ic"><use href="#i-wifi"/></svg><b>Ara</b></div>
+          <div class="tile on"><svg class="ic"><use href="#i-bt"/></svg><b>On</b></div>
+          <div class="tile"><svg class="ic"><use href="#i-moon"/></svg><b>DND</b></div>
+          <div class="tile"><svg class="ic"><use href="#i-night"/></svg><b>Night</b></div>
+          <div class="tile"><svg class="ic"><use href="#i-plane"/></svg><b>Fly</b></div>
+          <div class="tile"><svg class="ic"><use href="#i-shot"/></svg><b>Shot</b></div>
+          <div class="tile"><svg class="ic"><use href="#i-lock"/></svg><b>Lock</b></div>
+          <div class="tile danger"><svg class="ic"><use href="#i-power"/></svg><b>Power</b></div>
+        </div>
+        <div class="sl"><svg class="ic"><use href="#i-sun"/></svg><div class="track"><div class="fill" style="width:80%"></div><span class="val">80%</span></div></div>
+        <div class="sl"><svg class="ic"><use href="#i-vol"/></svg><div class="track"><div class="fill" style="width:42%"></div><span class="val">42%</span></div></div>
+        <div class="card">
+          <div class="art"></div>
+          <div class="ct"><b>Love Me</b><span>Backstreet Boys · Millennium</span></div>
+          <div class="mctl"><svg class="ic"><use href="#i-prev"/></svg><svg class="ic"><use href="#i-pause"/></svg><svg class="ic"><use href="#i-next"/></svg></div>
+        </div>
+      </div>
+
+      <div class="col">
+        <div class="cal">
+          <div class="cal-head">December 2026<span>Week 53</span></div>
+          <div class="cal-grid">
+            <span class="wd">MO</span><span class="wd">TU</span><span class="wd">WE</span><span class="wd">TH</span><span class="wd">FR</span><span class="wd">SA</span><span class="wd">SU</span>
+            <span class="d o">30</span><span class="d">1</span><span class="d">2</span><span class="d">3</span><span class="d">4</span><span class="d">5</span><span class="d">6</span>
+            <span class="d ev">7</span><span class="d">8</span><span class="d">9</span><span class="d">10</span><span class="d">11</span><span class="d">12</span><span class="d">13</span>
+            <span class="d">14</span><span class="d">15</span><span class="d">16</span><span class="d">17</span><span class="d ev">18</span><span class="d">19</span><span class="d">20</span>
+            <span class="d">21</span><span class="d">22</span><span class="d">23</span><span class="d">24</span><span class="d">25</span><span class="d">26</span><span class="d">27</span>
+            <span class="d">28</span><span class="d">29</span><span class="d">30</span><span class="d t">31</span><span class="d o">1</span><span class="d o">2</span><span class="d o">3</span>
+          </div>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="sh"><span>CPU</span><b>18%</b></div><div class="bar"><i style="width:18%"></i></div></div>
+          <div class="stat"><div class="sh"><span>RAM</span><b>4.2 / 16 GB</b></div><div class="bar"><i style="width:26%"></i></div></div>
+          <div class="stat"><div class="sh"><span>Disk</span><b>54%</b></div><div class="bar"><i style="width:54%"></i></div></div>
+          <div class="stat"><div class="sh"><span>Net</span><b>↓ 2.1 MB/s</b></div><div class="bar"><i style="width:31%"></i></div></div>
+        </div>
+        <div class="nhead">Notifications<span class="dnd"><svg class="ic"><use href="#i-moon"/></svg>DND off</span></div>
+        <div class="nrow"><i style="background:#818cf8"></i><div><b>Discord</b><span>Raka: meeting mulai jam 10 ya</span></div><em>2m</em></div>
+        <div class="nrow"><i style="background:#c9b8ff"></i><div><b>Darth Shell</b><span>Build selesai · 0 error</span></div><em>5m</em></div>
+        <div class="nrow"><i style="background:#34d399"></i><div><b>Calendar</b><span>Kuliah Sistem Operasi · 08:00</span></div><em>1h</em></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 03 LAUNCHER -->
+  <div class="cap"><h2>03 — Launcher</h2><span>search 640px · hasil keyboard-first · backdrop redup, bukan blur penuh</span></div>
+  <div class="screen">
+    <div class="wp"></div>
+    <div class="bar">
+      <div class="grp"><div class="island btn"><svg class="ic"><use href="#i-grid"/></svg></div>
+        <div class="island"><svg class="ic"><use href="#i-term"/></svg><span class="win-title"><b>foot</b> — ~/Projects/darth-shell</span></div></div>
+      <div class="grp">
+        <div class="island tags"><span class="tag active"></span><span class="tag occ"></span><span class="tag"></span><span class="tag occ"></span><span class="tag"></span><span class="tag"></span></div>
+        <div class="island"><div class="art"></div><div class="mtxt"><b>Love Me</b><span>Backstreet Boys</span></div><div class="mctl"><svg class="ic"><use href="#i-prev"/></svg><svg class="ic"><use href="#i-pause"/></svg><svg class="ic"><use href="#i-next"/></svg></div></div>
+        <div class="island clock"><b>23:40</b><span>Thu · 31 Dec</span><i class="dot"></i><span>25°C</span></div></div>
+      <div class="grp"><div class="island tray">
+        <svg class="ic hi"><use href="#i-wifi"/></svg><svg class="ic"><use href="#i-bt"/></svg>
+        <span class="hi">42%</span><svg class="ic"><use href="#i-vol"/></svg>
+        <span class="hi">8%</span><svg class="ic hi"><use href="#i-bolt"/></svg><svg class="ic"><use href="#i-bat"/></svg>
+        <span class="badge"><svg class="ic"><use href="#i-bell"/></svg><i>3</i></span>
+        <svg class="ic"><use href="#i-power"/></svg></div></div>
+    </div>
+    <div class="dim"></div>
+    <div class="launch">
+      <div class="search"><svg class="ic"><use href="#i-search"/></svg><span>term</span><kbd>esc</kbd></div>
+      <div class="results">
+        <div class="row sel"><div class="ri" style="background:linear-gradient(140deg,#1f2937,#0b1220);border:1px solid rgba(255,255,255,.14)"><svg class="ic"><use href="#i-term"/></svg></div><b>foot</b><span>Terminal emulator</span></div>
+        <div class="row"><div class="ri" style="background:linear-gradient(140deg,#334155,#0f172a);border:1px solid rgba(255,255,255,.14)"><svg class="ic"><use href="#i-term"/></svg></div><b>kitty</b><span>Terminal emulator</span></div>
+        <div class="row"><div class="ri" style="background:linear-gradient(140deg,#60a5fa,#3b82f6)"><svg class="ic"><use href="#i-folder"/></svg></div><b>terminal-cwd</b><span>~/Projects/darth-shell</span></div>
+        <div class="row"><div class="ri" style="background:linear-gradient(140deg,#a78bfa,#7c3aed)"><svg class="ic"><use href="#i-code"/></svg></div><b>Darth Shell — design notes</b><span>docs/PRD.md</span></div>
+      </div>
+      <div class="hint"><span>↑↓ navigate</span><span>↵ open</span><span>tab switch</span></div>
+    </div>
+  </div>
+
+  <!-- 04 TOAST + OSD -->
+  <div class="cap"><h2>04 — Toast + OSD</h2><span>notif toast 344px turun dari tray · OSD volume muncul saat volume berubah, hilang 1.5 dtk</span></div>
+  <div class="screen">
+    <div class="wp"></div>
+    <div class="bar">
+      <div class="grp"><div class="island btn"><svg class="ic"><use href="#i-grid"/></svg></div>
+        <div class="island"><svg class="ic"><use href="#i-term"/></svg><span class="win-title"><b>foot</b> — ~/Projects/darth-shell</span></div></div>
+      <div class="grp">
+        <div class="island tags"><span class="tag active"></span><span class="tag occ"></span><span class="tag"></span><span class="tag occ"></span><span class="tag"></span><span class="tag"></span></div>
+        <div class="island"><div class="art"></div><div class="mtxt"><b>Love Me</b><span>Backstreet Boys</span></div><div class="mctl"><svg class="ic"><use href="#i-prev"/></svg><svg class="ic"><use href="#i-pause"/></svg><svg class="ic"><use href="#i-next"/></svg></div></div>
+        <div class="island clock"><b>23:40</b><span>Thu · 31 Dec</span><i class="dot"></i><span>25°C</span></div></div>
+      <div class="grp"><div class="island tray">
+        <svg class="ic hi"><use href="#i-wifi"/></svg><svg class="ic"><use href="#i-bt"/></svg>
+        <span class="hi">42%</span><svg class="ic"><use href="#i-vol"/></svg>
+        <span class="hi">8%</span><svg class="ic hi"><use href="#i-bolt"/></svg><svg class="ic"><use href="#i-bat"/></svg>
+        <span class="badge"><svg class="ic"><use href="#i-bell"/></svg><i>3</i></span>
+        <svg class="ic"><use href="#i-power"/></svg></div></div>
+    </div>
+    <div class="toast">
+      <div class="ti"><svg class="ic"><use href="#i-chat"/></svg></div>
+      <div><b>Discord · now</b><p>Raka: meeting mulai jam 10 ya</p><em>klik untuk buka · klik kanan untuk dismiss</em></div>
+    </div>
+    <div class="osd">
+      <svg class="ic"><use href="#i-vol"/></svg>
+      <div class="track"><i></i></div>
+      <b>65%</b>
+    </div>
+    <div class="dock">
+      <div class="di files"><svg class="ic"><use href="#i-folder"/></svg></div>
+      <div class="di web run"><svg class="ic"><use href="#i-globe"/></svg></div>
+      <div class="di code"><svg class="ic"><use href="#i-code"/></svg></div>
+      <div class="di term focus"><svg class="ic"><use href="#i-term"/></svg></div>
+      <div class="di music run"><svg class="ic"><use href="#i-note"/></svg></div>
+      <div class="di gear"><svg class="ic"><use href="#i-gear"/></svg></div>
+      <div class="sep"></div>
+      <div class="di trash"><svg class="ic"><use href="#i-trash"/></svg></div>
+    </div>
+  </div>
+
+  <!-- 05 SETTINGS -->
+  <div class="cap"><h2>05 — Settings (ala DMS)</h2><span>window 1180×760 · sidebar Shell + System (19 halaman) · search Ctrl+K · live apply</span></div>
+  <div class="screen">
+    <div class="wp"></div>
+    <div class="dim"></div>
+    <div class="swin">
+      <div class="snav">
+        <div class="brand"><div class="logo">D</div><div><b>Darth Shell</b><span>settings · v0.2</span></div></div>
+        <div class="snlabel">Shell</div>
+        <div class="nv on"><svg class="ic"><use href="#i-sun"/></svg>Appearance</div>
+        <div class="nv"><svg class="ic"><use href="#i-grid"/></svg>Bar</div>
+        <div class="nv"><svg class="ic"><use href="#i-shot"/></svg>Dashboard</div>
+        <div class="nv"><svg class="ic"><use href="#i-folder"/></svg>Dock</div>
+        <div class="nv"><svg class="ic"><use href="#i-bell"/></svg>Notifications<em>3</em></div>
+        <div class="nv"><svg class="ic"><use href="#i-search"/></svg>Launcher</div>
+        <div class="nv"><svg class="ic"><use href="#i-vol"/></svg>OSD &amp; Media</div>
+        <div class="nv"><svg class="ic"><use href="#i-lock"/></svg>Lock screen</div>
+        <div class="nv"><svg class="ic"><use href="#i-code"/></svg>Shortcuts</div>
+        <div class="nv"><svg class="ic"><use href="#i-chat"/></svg>About</div>
+        <div class="snlabel">System</div>
+        <div class="nv"><svg class="ic"><use href="#i-shot"/></svg>Display</div>
+        <div class="nv"><svg class="ic"><use href="#i-wifi"/></svg>Network</div>
+        <div class="nv"><svg class="ic"><use href="#i-bt"/></svg>Bluetooth</div>
+        <div class="nv"><svg class="ic"><use href="#i-vol"/></svg>Audio</div>
+        <div class="nv"><svg class="ic"><use href="#i-bolt"/></svg>Power</div>
+        <div class="nv"><svg class="ic"><use href="#i-night"/></svg>Theme &amp; Fonts</div>
+        <div class="nv"><svg class="ic"><use href="#i-term"/></svg>Keyboard</div>
+        <div class="nv"><svg class="ic"><use href="#i-grid"/></svg>Default apps</div>
+        <div class="nv"><svg class="ic"><use href="#i-power"/></svg>Session</div>
+        <div class="note"><kbd>Ctrl K</kbd> search · <kbd>Esc</kbd> close</div>
+      </div>
+      <div class="scontent">
+        <div class="shead">
+          <div><h2>Appearance</h2><p>Palette, bentuk, gerak, tipografi — berlaku langsung tanpa restart</p></div>
+          <div class="ssearch"><svg class="ic"><use href="#i-search"/></svg>Search settings…<kbd>Ctrl K</kbd></div>
+        </div>
+        <div class="sech">Palette</div>
+        <div class="presets">
+          <div class="pre on"><i style="background:linear-gradient(120deg,#04102b,#1a7fb5 55%,#ffad7e)"></i><b>Dusk Lavender</b><span>matugen · dynamic</span></div>
+          <div class="pre"><i style="background:linear-gradient(120deg,#031a2e,#0e7490 50%,#67e8f9)"></i><b>Ocean</b><span>built-in</span></div>
+          <div class="pre"><i style="background:linear-gradient(120deg,#1c0a0a,#b91c1c 55%,#fbbf24)"></i><b>Ember</b><span>built-in</span></div>
+          <div class="pre"><i style="background:linear-gradient(120deg,#0b0f14,#475569 55%,#cbd5e1)"></i><b>Mono</b><span>built-in</span></div>
+        </div>
+        <div class="accentrow">
+          <span>Accent</span>
+          <i class="sw2 on" style="background:#c9b8ff"></i><i class="sw2" style="background:#7dd3fc"></i><i class="sw2" style="background:#6ee7b7"></i><i class="sw2" style="background:#fda4af"></i><i class="sw2" style="background:#fcd34d"></i><i class="sw2" style="background:#94a3b8"></i>
+        </div>
+        <div class="sech">Glass &amp; shape</div>
+        <div class="ctrls">
+          <div class="ctrl"><div class="cl"><span>Glass opacity</span><b>58%</b></div><div class="track2"><i style="width:58%"></i><u style="left:58%"></u></div></div>
+          <div class="ctrl"><div class="cl"><span>Corner radius</span><b>13 px</b></div><div class="track2"><i style="width:36%"></i><u style="left:36%"></u></div></div>
+          <div class="ctrl"><div class="cl"><span>Hairline</span><b>10%</b></div><div class="track2"><i style="width:30%"></i><u style="left:30%"></u></div></div>
+          <div class="ctrl"><div class="cl"><span>Shadow</span><b>26%</b></div><div class="track2"><i style="width:26%"></i><u style="left:26%"></u></div></div>
+        </div>
+        <div class="sech">Motion</div>
+        <div class="rowctl">
+          <span class="tgl"><span class="tg on"><i></i></span><b>Animations</b></span>
+          <span class="selpill"><span>Duration</span>Normal · 180 ms ▾</span>
+          <span class="tgl"><span class="tg"><i></i></span><b>Reduced motion</b></span>
+          <span class="selpill"><span>Ease</span>cubic(.2,.8,.2,1) ▾</span>
+        </div>
+        <div class="sech">Typography</div>
+        <div class="rowctl">
+          <span class="selpill"><span>UI font</span>Inter · 12.5 px ▾</span>
+          <span class="selpill"><span>Mono</span>JetBrains Mono ▾</span>
+        </div>
+        <div class="sfoot">
+          <span>Changes apply live · written atomically to ~/.config/darth/config.zon</span>
+          <span class="btn">Reset section</span>
+          <span class="btn acc">Done</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 06 SYSTEM SETTINGS -->
+  <div class="cap"><h2>06 — System Settings: Network (OS)</h2><span>grup System di sidebar · Wi-Fi via NetworkManager · state/aksi live</span></div>
+  <div class="screen">
+    <div class="wp"></div>
+    <div class="dim"></div>
+    <div class="swin">
+      <div class="snav">
+        <div class="brand"><div class="logo">D</div><div><b>Darth Shell</b><span>settings · v0.2</span></div></div>
+        <div class="snlabel">Shell</div>
+        <div class="nv"><svg class="ic"><use href="#i-sun"/></svg>Appearance</div>
+        <div class="nv"><svg class="ic"><use href="#i-grid"/></svg>Bar</div>
+        <div class="nv"><svg class="ic"><use href="#i-shot"/></svg>Dashboard</div>
+        <div class="nv"><svg class="ic"><use href="#i-folder"/></svg>Dock</div>
+        <div class="nv"><svg class="ic"><use href="#i-bell"/></svg>Notifications<em>3</em></div>
+        <div class="nv"><svg class="ic"><use href="#i-search"/></svg>Launcher</div>
+        <div class="nv"><svg class="ic"><use href="#i-vol"/></svg>OSD &amp; Media</div>
+        <div class="nv"><svg class="ic"><use href="#i-lock"/></svg>Lock screen</div>
+        <div class="nv"><svg class="ic"><use href="#i-code"/></svg>Shortcuts</div>
+        <div class="nv"><svg class="ic"><use href="#i-chat"/></svg>About</div>
+        <div class="snlabel">System</div>
+        <div class="nv"><svg class="ic"><use href="#i-shot"/></svg>Display</div>
+        <div class="nv on"><svg class="ic"><use href="#i-wifi"/></svg>Network</div>
+        <div class="nv"><svg class="ic"><use href="#i-bt"/></svg>Bluetooth</div>
+        <div class="nv"><svg class="ic"><use href="#i-vol"/></svg>Audio</div>
+        <div class="nv"><svg class="ic"><use href="#i-bolt"/></svg>Power</div>
+        <div class="nv"><svg class="ic"><use href="#i-night"/></svg>Theme &amp; Fonts</div>
+        <div class="nv"><svg class="ic"><use href="#i-term"/></svg>Keyboard</div>
+        <div class="nv"><svg class="ic"><use href="#i-grid"/></svg>Default apps</div>
+        <div class="nv"><svg class="ic"><use href="#i-power"/></svg>Session</div>
+        <div class="note"><kbd>Ctrl K</kbd> search · <kbd>Esc</kbd> close</div>
+      </div>
+      <div class="scontent">
+        <div class="shead">
+          <div><h2>Network</h2><p>Wi-Fi, wired, dan koneksi — via NetworkManager</p></div>
+          <div class="ssearch"><svg class="ic"><use href="#i-search"/></svg>Search settings…<kbd>Ctrl K</kbd></div>
+        </div>
+        <div class="wbig">
+          <div class="wic"><svg class="ic"><use href="#i-wifi"/></svg></div>
+          <div><b>Wi-Fi</b><span>Connected to Ara · WPA3 · 5 GHz · IP 192.168.1.42</span></div>
+          <div class="right"><span class="tg on"><i></i></span></div>
+        </div>
+        <div class="sech">Available networks</div>
+        <div class="netlist">
+          <div class="netrow"><div class="nic"><svg class="ic"><use href="#i-wifi"/></svg></div><div class="nt"><b>Ara</b><span>WPA3 · 5 GHz · 98% · Connected</span></div><div class="sig"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div><span class="nbtn on">Connected</span></div>
+          <div class="netrow"><div class="nic"><svg class="ic"><use href="#i-wifi"/></svg></div><div class="nt"><b>Kedai Kopi</b><span>WPA2 · 2.4 GHz · 62%</span></div><div class="sig"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div><span class="nbtn">Connect</span></div>
+          <div class="netrow"><div class="nic"><svg class="ic"><use href="#i-wifi"/></svg></div><div class="nt"><b>Raka_5G</b><span>WPA2 · 5 GHz · 48%</span></div><div class="sig"><i class="on"></i><i class="on"></i><i></i><i></i></div><span class="nbtn">Connect</span></div>
+          <div class="netrow"><div class="nic"><svg class="ic"><use href="#i-wifi"/></svg></div><div class="nt"><b>AndroidAP</b><span>WPA2 · 2.4 GHz · 31%</span></div><div class="sig"><i class="on"></i><i></i><i></i><i></i></div><span class="nbtn">Connect</span></div>
+          <div class="netrow"><div class="nic"><svg class="ic"><use href="#i-lock"/></svg></div><div class="nt"><b>eduroam</b><span>WPA2-Enterprise · 18%</span></div><div class="sig"><i class="on"></i><i></i><i></i><i></i></div><span class="nbtn">Connect</span></div>
+        </div>
+        <div class="sech">Wired</div>
+        <div class="netrow"><div class="nic"><svg class="ic"><use href="#i-grid"/></svg></div><div class="nt"><b>Ethernet</b><span>No cable connected · enp7s0</span></div><span class="nbtn">Details</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOKENS -->
+  <div class="tokens">
+    <div class="tk"><h3>Palette (default; diganti palette.json)</h3>
+      <div class="sw">
+        <div><i style="background:#0e1118"></i><b>Base</b><span>#0E1118</span></div>
+        <div><i style="background:rgba(15,18,27,.58)"></i><b>Glass 58%</b><span>rgba(15,18,27,.58)</span></div>
+        <div><i style="background:#eef0f6"></i><b>Text</b><span>#EEF0F6</span></div>
+        <div><i style="background:#c9b8ff"></i><b>Accent</b><span>#C9B8FF</span></div>
+        <div><i style="background:#ff9a9a"></i><b>Danger</b><span>#FF9A9A</span></div>
+        <div><i style="background:linear-gradient(90deg,#04102b,#1a7fb5,#ffad7e)"></i><b>Wallpaper</b><span>dusk</span></div>
+      </div></div>
+    <div class="tk"><h3>Shape &amp; motion</h3>
+      <div class="chips"><span class="chip"><b>13</b> island</span><span class="chip"><b>24</b> panel/dock</span><span class="chip"><b>14</b> tile</span><span class="chip"><b>36</b> bar height</span><span class="chip"><b>4/8</b> grid</span><span class="chip">enter <b>180 ms</b></span><span class="chip">exit <b>140 ms</b></span><span class="chip">ease <b>.2,.8,.2,1</b></span><span class="chip">tag switch <b>instant</b></span></div></div>
+    <div class="tk"><h3>Material</h3>
+      <div class="chips"><span class="chip">blur <b>compositor</b></span><span class="chip">hairline <b>1px · white 10%</b></span><span class="chip">shadow <b>soft 26%</b></span><span class="chip">glyph <b>FreeType</b></span><span class="chip">radius anti-alias <b>pixman</b></span><span class="chip">scale <b>1.0 / 1.25 / 1.5</b></span></div></div>
+  </div>
+</div>
+</body></html>
