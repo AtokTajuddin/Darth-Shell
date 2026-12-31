@@ -44,6 +44,8 @@ pub fn build(b: *std.Build) void {
         "src/adapters/mango.c",
         "src/services/status.c",
         "src/services/audio.c",
+        "src/services/notify.c",
+        "src/services/stats.c",
     }, .flags = &.{} });
     mod.linkSystemLibrary("wayland-client", .{});
     mod.linkSystemLibrary("xkbcommon", .{});

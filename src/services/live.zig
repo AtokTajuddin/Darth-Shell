@@ -1,5 +1,7 @@
 const std = @import("std");
 const mango = @import("../adapters/mango.zig");
+const notify = @import("notify.zig");
+const stats = @import("stats.zig");
 
 pub const Font = opaque {};
 const System = opaque {};
@@ -48,6 +50,21 @@ pub const Live = struct {
     timer: c_int = -1,
     epoll: c_int = -1,
     revision: usize = 0,
+    notify: ?notify.Service = null,
+    notify_fd: c_int = -1,
+    last_notify_rev: u32 = 0,
+    stats_state: ?stats.Service = null,
+    stats: stats.Sample = .{
+        .cpu_pct = 0,
+        .ram_used_kb = 0,
+        .ram_total_kb = 0,
+        .disk_pct = 0,
+        .net_rx_bps = 0,
+        .net_tx_bps = 0,
+    },
+    // Field name differs from the dnd() method because Zig forbids both
+    // sharing one name in the same struct.
+    dnd_on: bool = false,
 
     fn add(self: *Live, fd: c_int) !void {
         if (fd >= 0 and darth_epoll_add(self.epoll, fd) != 0) return error.EpollAddFailed;
@@ -65,10 +82,37 @@ pub const Live = struct {
             self.system_fd = darth_status_fd(system);
             try self.add(self.system_fd);
         }
+        self.stats_state = stats.Service.create();
+        // Notification daemon is optional: no session bus or a name already
+        // owned by another daemon must never block startup.
+        if (notify.Service.create()) |service| {
+            var svc = service;
+            const fd = svc.fd();
+            if (fd >= 0) {
+                if (self.add(fd)) |_| {
+                    self.notify = svc;
+                    self.notify_fd = fd;
+                    self.last_notify_rev = svc.revision();
+                } else |_| {
+                    svc.destroy();
+                }
+            } else {
+                svc.destroy();
+            }
+        }
         try self.tick();
     }
 
     pub fn deinit(self: *Live) void {
+        if (self.notify) |*service| {
+            service.destroy();
+            self.notify = null;
+        }
+        self.notify_fd = -1;
+        if (self.stats_state) |*state| {
+            state.destroy();
+            self.stats_state = null;
+        }
         self.watch.stop();
         if (self.timer >= 0) _ = close(self.timer);
         darth_audio_destroy(self.audio);
@@ -94,7 +138,71 @@ pub const Live = struct {
                 try self.add(self.audio_fd);
             }
         }
+        if (self.notify) |*service| {
+            _ = service.expire(nowMs());
+            self.syncNotifyRevision();
+        }
         try self.arm();
+    }
+
+    fn syncNotifyRevision(self: *Live) void {
+        const service = if (self.notify) |*svc| svc else return;
+        const rev = service.revision();
+        if (rev != self.last_notify_rev) {
+            self.last_notify_rev = rev;
+            self.revision +%= 1;
+        }
+    }
+
+    fn nowMs() u64 {
+        var ts: std.c.timespec = undefined;
+        if (std.c.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts) < 0) return 0;
+        return @as(u64, @intCast(ts.sec)) * 1000 + @as(u64, @intCast(ts.nsec)) / 1_000_000;
+    }
+
+    pub fn setDnd(self: *Live, on: bool) void {
+        self.dnd_on = on;
+        if (self.notify) |*service| {
+            service.setDnd(on);
+            // The caller bumps the render revision; absorb the service bump.
+            self.last_notify_rev = service.revision();
+        }
+    }
+
+    pub fn dnd(self: *const Live) bool {
+        return self.dnd_on;
+    }
+
+    /// Samples system stats on demand; keeps the previous sample on error.
+    pub fn sampleStats(self: *Live) void {
+        const state = if (self.stats_state) |*s| s else return;
+        self.stats = state.sample() catch return;
+    }
+
+    pub fn notifyCount(self: *const Live) usize {
+        const service = self.notify orelse return 0;
+        var copy = service;
+        const n = copy.count();
+        return if (n > 0) @intCast(n) else 0;
+    }
+
+    pub fn notifyGet(self: *Live, index: usize, out: *notify.Notification) bool {
+        const service = if (self.notify) |*svc| svc else return false;
+        out.* = service.get(index) catch return false;
+        return true;
+    }
+
+    pub fn notifyDismiss(self: *Live, id: u32) void {
+        const service = if (self.notify) |*svc| svc else return;
+        _ = service.dismiss(id);
+        self.syncNotifyRevision();
+    }
+
+    pub fn notifyInvoke(self: *Live, id: u32, action: i32) void {
+        if (action < 0) return;
+        const service = if (self.notify) |*svc| svc else return;
+        _ = service.invoke(id, @intCast(action));
+        self.syncNotifyRevision();
     }
 
     pub fn dispatch(self: *Live, fd: c_int) !void {
@@ -124,6 +232,52 @@ pub const Live = struct {
                 self.info.audio = value;
                 self.revision +%= 1;
             }
+        } else if (self.notify != null and fd == self.notify_fd) {
+            const service = &self.notify.?;
+            if (service.dispatch()) |_| {
+                self.syncNotifyRevision();
+            } else |_| {
+                // Bus disconnected: drop the service and ignore the dead fd.
+                service.destroy();
+                self.notify = null;
+                self.notify_fd = -1;
+            }
         }
     }
 };
+
+test "setDnd stores flag without a notify service" {
+    var state: Live = .{};
+    try std.testing.expect(!state.dnd());
+    state.revision = 7;
+    state.setDnd(true);
+    try std.testing.expect(state.dnd());
+    try std.testing.expectEqual(@as(usize, 7), state.revision);
+    state.setDnd(false);
+    try std.testing.expect(!state.dnd());
+}
+
+test "sampleStats reads values when the state is available" {
+    var state: Live = .{};
+    state.stats_state = stats.Service.create() orelse return error.SkipZigTest;
+    defer if (state.stats_state) |*s| s.destroy();
+    state.sampleStats();
+    try std.testing.expect(state.stats.ram_total_kb > 0);
+    try std.testing.expect(state.stats.ram_used_kb <= state.stats.ram_total_kb);
+    try std.testing.expect(state.stats.disk_pct <= 100);
+    try std.testing.expectEqual(@as(usize, 0), state.revision);
+}
+
+test "notify wrappers are inert without a service" {
+    var state: Live = .{};
+    var out: notify.Notification = undefined;
+    try std.testing.expectEqual(@as(usize, 0), state.notifyCount());
+    try std.testing.expect(!state.notifyGet(0, &out));
+    try std.testing.expect(!state.notifyGet(3, &out));
+    state.notifyDismiss(1);
+    state.notifyInvoke(1, 0);
+    state.notifyInvoke(1, -1);
+    state.sampleStats();
+    try std.testing.expectEqual(@as(u64, 0), state.stats.ram_total_kb);
+    try std.testing.expectEqual(@as(usize, 0), state.revision);
+}

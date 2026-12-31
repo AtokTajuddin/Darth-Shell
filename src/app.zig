@@ -236,10 +236,17 @@ pub const App = struct {
             .close => self.closePanel(),
             .reload => {
                 self.cfg = cfg_mod.reload();
+                // Reload re-applies the config DND value, overriding a runtime toggle.
+                self.data.setDnd(self.cfg.dnd);
+                self.dnd = self.cfg.dnd;
                 self.data.revision +%= 1;
             },
             .quit => self.quit = true,
-            .dnd_toggle => self.dnd = !self.dnd,
+            .dnd_toggle => {
+                self.data.setDnd(!self.data.dnd());
+                self.dnd = self.data.dnd();
+                self.data.revision +%= 1;
+            }
         }
     }
 
@@ -296,6 +303,7 @@ pub const App = struct {
 
         defer self.data.deinit();
         try self.data.init(ep_fd);
+        self.data.setDnd(self.cfg.dnd);
         var out_armed = false;
         while (!self.session.closed and !self.quit) {
             try self.syncOutputs();
