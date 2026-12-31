@@ -54,7 +54,9 @@ pub extern "c" fn darth_shm_pool_create_buffer(pool: *wl_shm_pool, offset: i32, 
 pub extern "c" fn darth_shm_pool_destroy(p: *wl_shm_pool) void;
 pub extern "c" fn darth_buffer_destroy(b: *wl_buffer) void;
 pub extern "c" fn darth_surface_attach(s: *wl_surface, b: ?*wl_buffer, x: i32, y: i32) void;
+pub extern "c" fn darth_surface_damage(s: *wl_surface, x: i32, y: i32, w: i32, h: i32) void;
 pub extern "c" fn darth_surface_damage_buffer(s: *wl_surface, x: i32, y: i32, w: i32, h: i32) void;
+pub extern "c" fn darth_surface_destroy(s: *wl_surface) void;
 pub extern "c" fn darth_surface_commit(s: *wl_surface) void;
 pub extern "c" fn darth_surface_frame(s: *wl_surface) ?*wl_callback;
 pub extern "c" fn darth_layer_shell_get_surface(shell: *wl_proxy, s: *wl_surface, o: ?*wl_output, layer: u32, namespace: [*:0]const u8) ?*wl_proxy;
@@ -64,6 +66,7 @@ pub extern "c" fn darth_layer_surface_set_exclusive_zone(ls: *wl_proxy, zone: i3
 pub extern "c" fn darth_layer_surface_set_margin(ls: *wl_proxy, top: i32, right: i32, bottom: i32, left: i32) void;
 pub extern "c" fn darth_layer_surface_set_keyboard_interactivity(ls: *wl_proxy, kb: u32) void;
 pub extern "c" fn darth_layer_surface_ack_configure(ls: *wl_proxy, serial: u32) void;
+pub extern "c" fn darth_layer_surface_destroy(ls: *wl_proxy) void;
 
 // Protocol constants (wlr-layer-shell-unstable-v1).
 pub const ZWLR_LAYER_SHELL_V1_LAYER_TOP: u32 = 2;

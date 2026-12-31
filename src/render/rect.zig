@@ -20,9 +20,57 @@ pub fn fill(buf: []u32, w: u32, h: u32, color: u32) void {
     @memset(buf[0 .. w * h], color);
 }
 
-// Bounded scratch for the alpha mask; islands are at most a few hundred px wide.
-const MAX_MASK_PIXELS: usize = 1024 * 128;
-var mask_scratch: [MAX_MASK_PIXELS]u8 = undefined;
+/// Fixed-stride alpha-mask scratch reused by every rounded rect.
+pub const MASK_W: u32 = 1024;
+pub const MASK_H: u32 = 128;
+const MASK_PIXELS: usize = @as(usize, MASK_W) * @as(usize, MASK_H);
+var mask_scratch: [MASK_PIXELS]u8 = undefined;
+
+/// Per-buffer render state. All pixman images (dst, the two solid fills and the
+/// a8 mask) are created once in init(), never inside draw().
+pub const Paint = enum(u1) { primary = 0, secondary = 1 };
+
+pub const Canvas = struct {
+    dst: ?*PixmanImage = null,
+    solids: [2]?*PixmanImage = .{ null, null },
+    mask: ?*PixmanImage = null,
+    w: u32 = 0,
+    h: u32 = 0,
+    ptr: [*]u32 = undefined,
+    len: usize = 0,
+
+    pub fn init(self: *Canvas, buf: []u32, w: u32, h: u32, colors: [2]Rgba) !void {
+        if (w == 0 or h == 0 or buf.len < @as(usize, w) * h) return error.EmptyCanvas;
+        self.* = .{
+            .w = w,
+            .h = h,
+            .ptr = buf.ptr,
+            .len = @as(usize, w) * h,
+        };
+        errdefer self.deinit();
+        self.dst = darth_px_dst(buf.ptr, @intCast(w), @intCast(h)) orelse return error.PixmanDstFailed;
+        self.mask = darth_px_mask(&mask_scratch, @intCast(MASK_W), @intCast(MASK_H), @intCast(MASK_W)) orelse return error.PixmanMaskFailed;
+        var i: usize = 0;
+        while (i < colors.len) : (i += 1) {
+            const c = colors[i];
+            self.solids[i] = darth_px_solid(c[0], c[1], c[2], c[3]) orelse return error.PixmanSolidFailed;
+        }
+    }
+
+    pub fn deinit(self: *Canvas) void {
+        if (self.dst) |img| darth_px_unref(img);
+        var i: usize = 0;
+        while (i < self.solids.len) : (i += 1) {
+            if (self.solids[i]) |img| darth_px_unref(img);
+        }
+        if (self.mask) |img| darth_px_unref(img);
+        self.* = .{};
+    }
+
+    pub fn pixels(self: *Canvas) []u32 {
+        return self.ptr[0..self.len];
+    }
+};
 
 fn coverage(px: f32, py: f32, rx: f32, ry: f32, rw: f32, rh: f32, r: f32) u8 {
     const cx = rx + rw / 2.0;
@@ -39,18 +87,18 @@ fn coverage(px: f32, py: f32, rx: f32, ry: f32, rw: f32, rh: f32, r: f32) u8 {
     return @intFromFloat(@round(cov * 255.0));
 }
 
-/// Composite a solid-color rounded rectangle with 1px analytic AA over buf.
-pub fn roundedRect(buf: []u32, w: u32, h: u32, x: i32, y: i32, rw: u32, rh: u32, radius_in: u32, color: Rgba) void {
-    if (rw == 0 or rh == 0 or w == 0 or h == 0) return;
+/// Composite a solid-color rounded rectangle with 1px analytic AA over the canvas.
+pub fn roundedRect(c: *Canvas, x: i32, y: i32, rw: u32, rh: u32, radius_in: u32, paint: Paint) void {
+    if (rw == 0 or rh == 0 or c.w == 0 or c.h == 0) return;
     const x0: i32 = @max(x, 0);
     const y0: i32 = @max(y, 0);
-    const x1: i32 = @min(x + @as(i32, @intCast(rw)), @as(i32, @intCast(w)));
-    const y1: i32 = @min(y + @as(i32, @intCast(rh)), @as(i32, @intCast(h)));
+    const x1: i32 = @min(x + @as(i32, @intCast(rw)), @as(i32, @intCast(c.w)));
+    const y1: i32 = @min(y + @as(i32, @intCast(rh)), @as(i32, @intCast(c.h)));
     if (x1 <= x0 or y1 <= y0) return;
     const cw: u32 = @intCast(x1 - x0);
     const ch: u32 = @intCast(y1 - y0);
-    const stride: usize = (@as(usize, cw) + 3) & ~@as(usize, 3);
-    if (stride * ch > MAX_MASK_PIXELS) return;
+    if (cw > MASK_W or ch > MASK_H) return;
+    const stride: usize = MASK_W;
     const radius: u32 = @min(radius_in, @min(rw, rh) / 2);
     const r: f32 = @floatFromInt(radius);
     var my: u32 = 0;
@@ -62,22 +110,22 @@ pub fn roundedRect(buf: []u32, w: u32, h: u32, x: i32, y: i32, rw: u32, rh: u32,
             mask_scratch[@as(usize, my) * stride + mx] = coverage(px, py, @floatFromInt(x), @floatFromInt(y), @floatFromInt(rw), @floatFromInt(rh), r);
         }
     }
-    compositeMask(buf, w, h, x0, y0, cw, ch, stride, color);
+    compositeMask(c, x0, y0, cw, ch, paint);
 }
 
-/// Composite a 1px (or border-wide) rounded-rect outline over buf.
-pub fn roundedRectBorder(buf: []u32, w: u32, h: u32, x: i32, y: i32, rw: u32, rh: u32, radius_in: u32, border: u32, color: Rgba) void {
-    if (rw == 0 or rh == 0 or w == 0 or h == 0 or border == 0) return;
+/// Composite a 1px (or border-wide) rounded-rect outline over the canvas.
+pub fn roundedRectBorder(c: *Canvas, x: i32, y: i32, rw: u32, rh: u32, radius_in: u32, border: u32, paint: Paint) void {
+    if (rw == 0 or rh == 0 or c.w == 0 or c.h == 0 or border == 0) return;
     if (rw <= 2 * border or rh <= 2 * border) return;
     const x0: i32 = @max(x, 0);
     const y0: i32 = @max(y, 0);
-    const x1: i32 = @min(x + @as(i32, @intCast(rw)), @as(i32, @intCast(w)));
-    const y1: i32 = @min(y + @as(i32, @intCast(rh)), @as(i32, @intCast(h)));
+    const x1: i32 = @min(x + @as(i32, @intCast(rw)), @as(i32, @intCast(c.w)));
+    const y1: i32 = @min(y + @as(i32, @intCast(rh)), @as(i32, @intCast(c.h)));
     if (x1 <= x0 or y1 <= y0) return;
     const cw: u32 = @intCast(x1 - x0);
     const ch: u32 = @intCast(y1 - y0);
-    const stride: usize = (@as(usize, cw) + 3) & ~@as(usize, 3);
-    if (stride * ch > MAX_MASK_PIXELS) return;
+    if (cw > MASK_W or ch > MASK_H) return;
+    const stride: usize = MASK_W;
     const radius: u32 = @min(radius_in, @min(rw, rh) / 2);
     const inner_rw = rw - 2 * border;
     const inner_rh = rh - 2 * border;
@@ -94,21 +142,22 @@ pub fn roundedRectBorder(buf: []u32, w: u32, h: u32, x: i32, y: i32, rw: u32, rh
             mask_scratch[@as(usize, my) * stride + mx] = if (outer > inner) outer - inner else 0;
         }
     }
-    compositeMask(buf, w, h, x0, y0, cw, ch, stride, color);
+    compositeMask(c, x0, y0, cw, ch, paint);
 }
 
-fn compositeMask(buf: []u32, w: u32, h: u32, x0: i32, y0: i32, cw: u32, ch: u32, stride: usize, color: Rgba) void {
-    const dst = darth_px_dst(buf.ptr, @intCast(w), @intCast(h)) orelse return;
-    defer darth_px_unref(dst);
-    const src = darth_px_solid(color[0], color[1], color[2], color[3]) orelse return;
-    defer darth_px_unref(src);
-    const mask = darth_px_mask(&mask_scratch, @intCast(cw), @intCast(ch), @intCast(stride)) orelse return;
-    defer darth_px_unref(mask);
+fn compositeMask(c: *Canvas, x0: i32, y0: i32, cw: u32, ch: u32, paint: Paint) void {
+    const dst = c.dst orelse return;
+    const src = c.solids[@intFromEnum(paint)] orelse return;
+    const mask = c.mask orelse return;
     darth_px_over(src, mask, dst, x0, y0, @intCast(cw), @intCast(ch));
 }
 
+const TEST_COLORS: [2]Rgba = .{ .{ 15, 18, 27, 148 }, .{ 255, 255, 255, 26 } };
+
 test "premultiply rounds correctly" {
     try std.testing.expectEqual(@as(u32, 0x94756B94), premultiply(201, 184, 255, 148));
+    try std.testing.expectEqual(@as(u32, 0x94090A10), premultiply(15, 18, 27, 148));
+    try std.testing.expectEqual(@as(u32, 0x1A1A1A1A), premultiply(255, 255, 255, 26));
 }
 
 test "fill clears buffer to transparent" {
@@ -117,20 +166,26 @@ test "fill clears buffer to transparent" {
     for (buf) |px| try std.testing.expectEqual(@as(u32, 0), px);
 }
 
-test "roundedRect alpha: transparent corner, opaque center" {
+test "roundedRect glass pixel is premultiplied ARGB" {
     var buf: [40 * 40]u32 = @splat(0);
-    roundedRect(&buf, 40, 40, 0, 0, 40, 40, 13, .{ 15, 18, 27, 148 });
+    var c: Canvas = .{};
+    try c.init(&buf, 40, 40, TEST_COLORS);
+    defer c.deinit();
+    roundedRect(&c, 0, 0, 40, 40, 13, .primary);
     // (0,0) is outside the 13px corner radius.
-    try std.testing.expectEqual(@as(u32, 0), (buf[0] >> 24) & 0xff);
-    // Center pixel fully covered.
-    try std.testing.expectEqual(@as(u32, 148), (buf[20 * 40 + 20] >> 24) & 0xff);
+    try std.testing.expectEqual(@as(u32, 0), buf[0]);
+    // Center pixel fully covered: premultiplied glass (15,18,27,148).
+    try std.testing.expectEqual(@as(u32, 0x94090A10), buf[20 * 40 + 20]);
 }
 
-test "roundedRect hairline edge over glass" {
+test "roundedRect hairline edge over glass is premultiplied" {
     var buf: [40 * 40]u32 = @splat(0);
-    roundedRect(&buf, 40, 40, 1, 1, 38, 38, 12, .{ 15, 18, 27, 148 });
-    roundedRectBorder(&buf, 40, 40, 0, 0, 40, 40, 13, 1, .{ 255, 255, 255, 26 });
-    // Top edge center pixel is hairline (alpha 26), interior is glass (alpha 148).
-    try std.testing.expectEqual(@as(u32, 26), (buf[0 * 40 + 20] >> 24) & 0xff);
-    try std.testing.expectEqual(@as(u32, 148), (buf[20 * 40 + 20] >> 24) & 0xff);
+    var c: Canvas = .{};
+    try c.init(&buf, 40, 40, TEST_COLORS);
+    defer c.deinit();
+    roundedRect(&c, 1, 1, 38, 38, 12, .primary);
+    roundedRectBorder(&c, 0, 0, 40, 40, 13, 1, .secondary);
+    // Top edge center pixel is hairline (premultiplied white 10%), interior is glass.
+    try std.testing.expectEqual(@as(u32, 0x1A1A1A1A), buf[0 * 40 + 20]);
+    try std.testing.expectEqual(@as(u32, 0x94090A10), buf[20 * 40 + 20]);
 }

@@ -50,6 +50,7 @@ pub const Session = struct {
     display: *p.wl_display,
     g: Globals = .{},
     output_states: [MAX_OUTPUTS]OutputState = @splat(OutputState{}),
+    closed: bool = false,
 
     fn global(data: ?*anyopaque, registry_opt: ?*p.wl_registry, name: u32, iface: [*:0]const u8, version: u32) callconv(.c) void {
         const self: *Session = @ptrCast(@alignCast(data.?));
@@ -161,6 +162,7 @@ pub fn connectSession() !*Session {
     const display = try connect();
     errdefer p.wl_display_disconnect(display);
     const session = try std.heap.page_allocator.create(Session);
+    errdefer std.heap.page_allocator.destroy(session);
     session.* = .{ .display = display };
     const reg_proxy = p.darth_display_get_registry(display) orelse return error.RegistryFailed;
     const registry: *p.wl_registry = @ptrCast(reg_proxy);

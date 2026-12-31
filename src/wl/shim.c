@@ -29,8 +29,14 @@ struct wl_buffer *darth_shm_pool_create_buffer(struct wl_shm_pool *pool, int32_t
 void darth_surface_attach(struct wl_surface *s, struct wl_buffer *b, int32_t x, int32_t y) {
     wl_surface_attach(s, b, x, y);
 }
+void darth_surface_damage(struct wl_surface *s, int32_t x, int32_t y, int32_t w, int32_t h) {
+    wl_surface_damage(s, x, y, w, h);
+}
 void darth_surface_damage_buffer(struct wl_surface *s, int32_t x, int32_t y, int32_t w, int32_t h) {
     wl_surface_damage_buffer(s, x, y, w, h);
+}
+void darth_surface_destroy(struct wl_surface *s) {
+    wl_surface_destroy(s);
 }
 void darth_surface_commit(struct wl_surface *s) {
     wl_surface_commit(s);
@@ -60,4 +66,7 @@ void darth_layer_surface_set_keyboard_interactivity(struct wl_proxy *ls, uint32_
 }
 void darth_layer_surface_ack_configure(struct wl_proxy *ls, uint32_t serial) {
     zwlr_layer_surface_v1_ack_configure((struct zwlr_layer_surface_v1 *)ls, serial);
+}
+void darth_layer_surface_destroy(struct wl_proxy *ls) {
+    zwlr_layer_surface_v1_destroy((struct zwlr_layer_surface_v1 *)ls);
 }

@@ -7,9 +7,13 @@ extern "c" fn mmap(addr: ?*anyopaque, length: usize, prot: c_int, flags: c_int, 
 extern "c" fn munmap(addr: ?*anyopaque, length: usize) c_int;
 extern "c" fn close(fd: c_int) c_int;
 
+const MFD_CLOEXEC: c_uint = 0x1;
+
 const BufferListener = extern struct {
     release: ?*const fn (data: ?*anyopaque, buffer: ?*p.wl_buffer) callconv(.c) void = null,
 };
+
+pub const ReleaseFn = *const fn (ctx: ?*anyopaque) callconv(.c) void;
 
 pub const ShmBuffer = struct {
     pool: ?*p.wl_shm_pool = null,
@@ -20,6 +24,8 @@ pub const ShmBuffer = struct {
     h: u32 = 0,
     fd: c_int = -1,
     busy: bool = false,
+    owner: ?*anyopaque = null,
+    on_release: ?ReleaseFn = null,
 
     pub fn pixels(self: *ShmBuffer) []u32 {
         return self.ptr[0 .. @as(usize, self.w) * self.h];
@@ -29,6 +35,7 @@ pub const ShmBuffer = struct {
         _ = buffer;
         const self: *ShmBuffer = @ptrCast(@alignCast(data.?));
         self.busy = false;
+        if (self.on_release) |f| f(self.owner);
     }
 
     pub fn destroy(self: *ShmBuffer) void {
@@ -41,13 +48,15 @@ pub const ShmBuffer = struct {
         self.fd = -1;
         self.byte_len = 0;
         self.busy = false;
+        self.owner = null;
+        self.on_release = null;
     }
 
     pub fn init(self: *ShmBuffer, shm: *p.wl_shm, w: u32, h: u32) !void {
         const stride: usize = @as(usize, w) * 4;
         const size: usize = stride * h;
         if (w == 0 or h == 0 or size == 0) return error.EmptyBuffer;
-        const fd = memfd_create("darth-shm", 0);
+        const fd = memfd_create("darth-shm", MFD_CLOEXEC);
         if (fd < 0) return error.MemfdFailed;
         errdefer _ = close(fd);
         if (ftruncate(fd, @intCast(size)) != 0) return error.FtruncateFailed;
@@ -84,4 +93,19 @@ test "buffer busy state gates commit" {
     try std.testing.expect(canCommit(&b));
     b.busy = true;
     try std.testing.expect(!canCommit(&b));
+}
+
+test "buffer release notifies owner callback" {
+    const Ctx = struct {
+        count: u32 = 0,
+        fn released(ctx: ?*anyopaque) callconv(.c) void {
+            const c: *@This() = @ptrCast(@alignCast(ctx.?));
+            c.count += 1;
+        }
+    };
+    var ctx = Ctx{};
+    var b = ShmBuffer{ .busy = true, .owner = &ctx, .on_release = Ctx.released };
+    ShmBuffer.onRelease(&b, null);
+    try std.testing.expect(canCommit(&b));
+    try std.testing.expectEqual(@as(u32, 1), ctx.count);
 }
