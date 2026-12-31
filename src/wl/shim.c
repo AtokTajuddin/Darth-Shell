@@ -11,6 +11,9 @@ const struct wl_interface *darth_iface_wl_callback(void) { return &wl_callback_i
 const struct wl_interface *darth_iface_layer_shell(void) { return &zwlr_layer_shell_v1_interface; }
 const struct wl_interface *darth_iface_layer_surface(void) { return &zwlr_layer_surface_v1_interface; }
 
+struct wl_proxy *darth_display_get_registry(struct wl_display *d) {
+    return (struct wl_proxy *)wl_display_get_registry(d);
+}
 struct wl_proxy *darth_registry_bind(struct wl_registry *r, uint32_t name, const struct wl_interface *iface, uint32_t version) {
     return (struct wl_proxy *)wl_registry_bind(r, name, iface, version);
 }

@@ -46,6 +46,7 @@ pub extern "c" fn darth_iface_wl_buffer() *const WlInterface;
 pub extern "c" fn darth_iface_wl_callback() *const WlInterface;
 pub extern "c" fn darth_iface_layer_shell() *const WlInterface;
 pub extern "c" fn darth_iface_layer_surface() *const WlInterface;
+pub extern "c" fn darth_display_get_registry(d: *wl_display) ?*wl_proxy;
 pub extern "c" fn darth_registry_bind(r: *wl_registry, name: u32, iface: *const WlInterface, version: u32) ?*wl_proxy;
 pub extern "c" fn darth_compositor_create_surface(c: *wl_compositor) ?*wl_surface;
 pub extern "c" fn darth_shm_create_pool(shm: *wl_shm, fd: c_int, size: i32) ?*wl_shm_pool;

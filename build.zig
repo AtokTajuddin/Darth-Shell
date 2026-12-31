@@ -20,7 +20,7 @@ pub fn build(b: *std.Build) void {
     };
     var gens: [6]*std.Build.Step.Run = undefined;
     var gen_idx: usize = 0;
-    for (protos, 0..) |p, i| {
+    for (protos) |p| {
         const hdr = b.addSystemCommand(&.{ "wayland-scanner", "client-header", p.xml, b.fmt("zig-out/proto/{s}-client-protocol.h", .{p.base}) });
         const code = b.addSystemCommand(&.{ "wayland-scanner", "private-code", p.xml, b.fmt("zig-out/proto/{s}-private-code.c", .{p.base}) });
         hdr.step.dependOn(&mkdir.step);
