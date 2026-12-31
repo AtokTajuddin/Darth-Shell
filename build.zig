@@ -37,6 +37,7 @@ pub fn build(b: *std.Build) void {
         "zig-out/proto/xdg-shell-private-code.c",
         "zig-out/proto/wlr-layer-shell-unstable-v1-private-code.c",
         "src/wl/shim.c",
+        "src/wl/sys.c",
         "src/app_shim.c",
         "src/render/pixman_shim.c",
         "src/render/text.c",
@@ -45,6 +46,7 @@ pub fn build(b: *std.Build) void {
         "src/services/audio.c",
     }, .flags = &.{} });
     mod.linkSystemLibrary("wayland-client", .{});
+    mod.linkSystemLibrary("xkbcommon", .{});
     mod.linkSystemLibrary("pixman-1", .{});
     mod.linkSystemLibrary("freetype2", .{});
     mod.linkSystemLibrary("harfbuzz", .{});

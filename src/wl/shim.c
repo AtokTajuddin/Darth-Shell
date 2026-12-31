@@ -2,6 +2,9 @@
 #include <stdlib.h>
 #include <linux/input-event-codes.h>
 #include <wlr-layer-shell-unstable-v1-client-protocol.h>
+#include <xkbcommon/xkbcommon.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 const struct wl_interface *darth_iface_wl_registry(void) { return &wl_registry_interface; }
 const struct wl_interface *darth_iface_wl_compositor(void) { return &wl_compositor_interface; }
@@ -83,10 +86,18 @@ void darth_layer_surface_destroy(struct wl_proxy *ls) {
 struct seat {
     struct wl_seat *seat;
     struct wl_pointer *pointer;
+    struct wl_keyboard *keyboard;
     struct wl_surface *surface;
     int x;
+    int y;
+    int keyboard_enabled;
+    struct xkb_context *xkb_context;
+    struct xkb_keymap *xkb_keymap;
+    struct xkb_state *xkb_state;
     void *context;
-    void (*click)(void *, struct wl_surface *, int);
+    void (*click)(void *, struct wl_surface *, int, int);
+    void (*motion)(void *, struct wl_surface *, int, int);
+    void (*key)(void *, uint32_t);
 };
 
 static void enter(void *data, struct wl_pointer *pointer, uint32_t serial,
@@ -94,6 +105,7 @@ static void enter(void *data, struct wl_pointer *pointer, uint32_t serial,
     struct seat *seat = data;
     seat->surface = surface;
     seat->x = wl_fixed_to_int(x);
+    seat->y = wl_fixed_to_int(y);
 }
 
 static void leave(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface) {
@@ -101,14 +113,17 @@ static void leave(void *data, struct wl_pointer *pointer, uint32_t serial, struc
 }
 
 static void motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) {
-    ((struct seat *)data)->x = wl_fixed_to_int(x);
+    struct seat *seat = data;
+    seat->x = wl_fixed_to_int(x);
+    seat->y = wl_fixed_to_int(y);
+    if (seat->surface && seat->motion) seat->motion(seat->context, seat->surface, seat->x, seat->y);
 }
 
 static void button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time,
                    uint32_t button, uint32_t state) {
     struct seat *seat = data;
     if (button == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_PRESSED && seat->surface && seat->click)
-        seat->click(seat->context, seat->surface, seat->x);
+        seat->click(seat->context, seat->surface, seat->x, seat->y);
 }
 
 static void axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {}
@@ -131,6 +146,106 @@ static void drop_pointer(struct seat *seat) {
     seat->surface = NULL;
 }
 
+/* Raw key codes: 1 escape, 2 enter, 3 tab, 4 up, 5 down, 6 left, 7 right,
+ * 8 backspace, 0x100 | ascii for printable ASCII. */
+static void kb_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd, uint32_t size) {
+    struct seat *seat = data;
+    (void)keyboard;
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
+        close(fd);
+        return;
+    }
+    void *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (map == MAP_FAILED) return;
+    if (!seat->xkb_context) seat->xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    struct xkb_keymap *keymap = NULL;
+    struct xkb_state *state = NULL;
+    if (seat->xkb_context) {
+        keymap = xkb_keymap_new_from_string(seat->xkb_context, map, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        if (keymap) state = xkb_state_new(keymap);
+    }
+    munmap(map, size);
+    if (!keymap || !state) {
+        if (state) xkb_state_unref(state);
+        if (keymap) xkb_keymap_unref(keymap);
+        return;
+    }
+    if (seat->xkb_state) xkb_state_unref(seat->xkb_state);
+    if (seat->xkb_keymap) xkb_keymap_unref(seat->xkb_keymap);
+    seat->xkb_keymap = keymap;
+    seat->xkb_state = state;
+}
+
+static void kb_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                     struct wl_surface *surface, struct wl_array *keys) {
+    (void)data; (void)keyboard; (void)serial; (void)surface; (void)keys;
+}
+
+static void kb_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface) {
+    struct seat *seat = data;
+    (void)keyboard; (void)serial; (void)surface;
+    if (seat->xkb_state) xkb_state_update_mask(seat->xkb_state, 0, 0, 0, 0, 0, 0);
+}
+
+static void kb_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time,
+                   uint32_t key, uint32_t state) {
+    struct seat *seat = data;
+    (void)keyboard; (void)serial; (void)time;
+    if (!seat->keyboard_enabled || state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+    if (!seat->key || !seat->xkb_state) return;
+    xkb_keycode_t code = key + 8;
+    xkb_keysym_t sym = xkb_state_key_get_one_sym(seat->xkb_state, code);
+    uint32_t mapped = 0;
+    switch (sym) {
+        case XKB_KEY_Escape: mapped = 1; break;
+        case XKB_KEY_Return: case XKB_KEY_KP_Enter: mapped = 2; break;
+        case XKB_KEY_Tab: mapped = 3; break;
+        case XKB_KEY_Up: mapped = 4; break;
+        case XKB_KEY_Down: mapped = 5; break;
+        case XKB_KEY_Left: mapped = 6; break;
+        case XKB_KEY_Right: mapped = 7; break;
+        case XKB_KEY_BackSpace: mapped = 8; break;
+        default: {
+            uint32_t ch = xkb_state_key_get_utf32(seat->xkb_state, code);
+            if (ch >= 0x20 && ch <= 0x7e) mapped = 0x100 | ch;
+            break;
+        }
+    }
+    if (mapped) seat->key(seat->context, mapped);
+}
+
+static void kb_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial,
+                         uint32_t mods_depressed, uint32_t mods_latched,
+                         uint32_t mods_locked, uint32_t group) {
+    struct seat *seat = data;
+    (void)keyboard; (void)serial;
+    if (seat->xkb_state)
+        xkb_state_update_mask(seat->xkb_state, mods_depressed, mods_latched, mods_locked, 0, 0, group);
+}
+
+static void kb_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay) {
+    (void)data; (void)keyboard; (void)rate; (void)delay;
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+    .keymap = kb_keymap, .enter = kb_enter, .leave = kb_leave, .key = kb_key,
+    .modifiers = kb_modifiers, .repeat_info = kb_repeat_info,
+};
+
+static void drop_keyboard(struct seat *seat) {
+    if (seat->keyboard) {
+        if (wl_keyboard_get_version(seat->keyboard) >= WL_KEYBOARD_RELEASE_SINCE_VERSION)
+            wl_keyboard_release(seat->keyboard);
+        else
+            wl_keyboard_destroy(seat->keyboard);
+        seat->keyboard = NULL;
+    }
+    if (seat->xkb_state) { xkb_state_unref(seat->xkb_state); seat->xkb_state = NULL; }
+    if (seat->xkb_keymap) { xkb_keymap_unref(seat->xkb_keymap); seat->xkb_keymap = NULL; }
+    if (seat->xkb_context) { xkb_context_unref(seat->xkb_context); seat->xkb_context = NULL; }
+}
+
 static void capabilities(void *data, struct wl_seat *proxy, uint32_t flags) {
     struct seat *seat = data;
     if (!(flags & WL_SEAT_CAPABILITY_POINTER)) {
@@ -138,6 +253,12 @@ static void capabilities(void *data, struct wl_seat *proxy, uint32_t flags) {
     } else if (!seat->pointer) {
         seat->pointer = wl_seat_get_pointer(proxy);
         if (seat->pointer) wl_pointer_add_listener(seat->pointer, &pointer_listener, seat);
+    }
+    if (!(flags & WL_SEAT_CAPABILITY_KEYBOARD)) {
+        drop_keyboard(seat);
+    } else if (!seat->keyboard) {
+        seat->keyboard = wl_seat_get_keyboard(proxy);
+        if (seat->keyboard) wl_keyboard_add_listener(seat->keyboard, &keyboard_listener, seat);
     }
 }
 
@@ -159,13 +280,24 @@ struct seat *darth_seat_bind(struct wl_registry *registry, uint32_t name, uint32
 
 void darth_seat_destroy(struct seat *seat) {
     drop_pointer(seat);
+    drop_keyboard(seat);
     wl_seat_destroy(seat->seat);
     free(seat);
 }
 
-void darth_seat_click(struct seat *seat, void *context, void (*click)(void *, struct wl_surface *, int)) {
+void darth_seat_input(struct seat *seat, void *context,
+                      void (*click)(void *, struct wl_surface *, int, int),
+                      void (*motion)(void *, struct wl_surface *, int, int),
+                      void (*key)(void *, uint32_t)) {
     seat->context = context;
     seat->click = click;
+    seat->motion = motion;
+    seat->key = key;
+}
+
+void darth_seat_enable_keyboard(struct seat *seat, int on) {
+    seat->keyboard_enabled = on ? 1 : 0;
+    if (!on && seat->xkb_state) xkb_state_update_mask(seat->xkb_state, 0, 0, 0, 0, 0, 0);
 }
 
 void darth_set_input_region(struct wl_compositor *compositor, struct wl_surface *surface, int x, int width, int height) {

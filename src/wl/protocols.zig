@@ -53,7 +53,8 @@ pub extern "c" fn darth_shm_create_pool(shm: *wl_shm, fd: c_int, size: i32) ?*wl
 pub extern "c" fn darth_shm_pool_create_buffer(pool: *wl_shm_pool, offset: i32, width: i32, height: i32, stride: i32, format: u32) ?*wl_buffer;
 pub extern "c" fn darth_seat_bind(registry: *wl_registry, name: u32, version: u32) ?*wl_proxy;
 pub extern "c" fn darth_seat_destroy(seat: *wl_proxy) void;
-pub extern "c" fn darth_seat_click(seat: *wl_proxy, ctx: *anyopaque, callback: *const fn (*anyopaque, *wl_surface, i32) callconv(.c) void) void;
+pub extern "c" fn darth_seat_input(seat: *wl_proxy, ctx: *anyopaque, click: *const fn (*anyopaque, *wl_surface, i32, i32) callconv(.c) void, motion: *const fn (*anyopaque, *wl_surface, i32, i32) callconv(.c) void, key: *const fn (*anyopaque, u32) callconv(.c) void) void;
+pub extern "c" fn darth_seat_enable_keyboard(seat: *wl_proxy, on: c_int) void;
 pub extern "c" fn darth_set_input_region(compositor: *wl_compositor, surface: *wl_surface, x: i32, width: i32, height: i32) void;
 pub extern "c" fn darth_output_release(output: *wl_output) void;
 pub extern "c" fn darth_shm_pool_destroy(p: *wl_shm_pool) void;
@@ -75,11 +76,13 @@ pub extern "c" fn darth_layer_surface_destroy(ls: *wl_proxy) void;
 
 // Protocol constants (wlr-layer-shell-unstable-v1).
 pub const ZWLR_LAYER_SHELL_V1_LAYER_TOP: u32 = 2;
+pub const ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY: u32 = 3;
 pub const ANCHOR_TOP: u32 = 1;
 pub const ANCHOR_BOTTOM: u32 = 2;
 pub const ANCHOR_LEFT: u32 = 4;
 pub const ANCHOR_RIGHT: u32 = 8;
 pub const KEYBOARD_INTERACTIVITY_NONE: u32 = 0;
+pub const KEYBOARD_INTERACTIVITY_EXCLUSIVE: u32 = 1;
 pub const WL_SHM_FORMAT_ARGB8888: u32 = 0;
 
 pub fn ifaceName(iface: *const WlInterface) []const u8 {

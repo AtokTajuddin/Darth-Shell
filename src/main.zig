@@ -1,11 +1,30 @@
 const std = @import("std");
 const client = @import("wl/client.zig");
 const app_mod = @import("app.zig");
+const config = @import("config.zig");
+const ctl = @import("ctl.zig");
 
 pub const version_string = "darth 0.1.0-m1";
 
 fn print(fd: c_int, s: []const u8) void {
     _ = std.c.write(fd, s.ptr, s.len);
+}
+
+fn parseCli(args: []const [*:0]const u8) ?ctl.Command {
+    if (args.len >= 3) {
+        const a1 = std.mem.span(args[1]);
+        const a2 = std.mem.span(args[2]);
+        if (std.mem.eql(u8, a1, "toggle") and std.mem.eql(u8, a2, "dashboard")) return .toggle_dashboard;
+        if (std.mem.eql(u8, a1, "dnd") and std.mem.eql(u8, a2, "toggle")) return .dnd_toggle;
+        return null;
+    }
+    if (args.len == 2) {
+        const a1 = std.mem.span(args[1]);
+        if (std.mem.eql(u8, a1, "close")) return .close;
+        if (std.mem.eql(u8, a1, "reload")) return .reload;
+        if (std.mem.eql(u8, a1, "quit")) return .quit;
+    }
+    return null;
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -27,6 +46,19 @@ pub fn main(init: std.process.Init) !void {
             print(1, try std.fmt.bufPrint(&buf, "probe compositor={d} shm={d} layer_shell={d} outputs={d}\n", .{ g.compositor_version, g.shm_version, g.layer_shell_version, g.output_count }));
             return;
         }
+        if (parseCli(args)) |cmd| {
+            ctl.send(cmd) catch |err| {
+                print(2, try std.fmt.bufPrint(&buf, "darth: {s}: {s}\n", .{ a1, @errorName(err) }));
+                std.process.exit(1);
+            };
+            return;
+        }
+        print(2, "usage: darth [--version|--probe|toggle dashboard|close|reload|quit|dnd toggle]\n");
+        std.process.exit(1);
+    }
+    if (ctl.probe()) {
+        print(2, "darth: already running\n");
+        std.process.exit(1);
     }
     const session = client.connectSession() catch |err| {
         print(2, try std.fmt.bufPrint(&buf, "darth: {s}\n", .{@errorName(err)}));
@@ -45,6 +77,9 @@ test {
     _ = @import("render/rect.zig");
     _ = @import("shell/layout.zig");
     _ = @import("shell/bar.zig");
+    _ = @import("shell/panel.zig");
+    _ = @import("config.zig");
+    _ = @import("ctl.zig");
     _ = @import("app.zig");
 }
 

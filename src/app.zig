@@ -8,6 +8,9 @@ const content = @import("shell/content.zig");
 const layout = @import("shell/layout.zig");
 const mango = @import("adapters/mango.zig");
 const live = @import("services/live.zig");
+const cfg_mod = @import("config.zig");
+const ctl = @import("ctl.zig");
+const panel = @import("shell/panel.zig");
 
 extern "c" fn darth_epoll_create() c_int;
 extern "c" fn darth_epoll_add(epfd: c_int, fd: c_int) c_int;
@@ -168,10 +171,22 @@ pub const App = struct {
     session: *client.Session,
     data: live.Live = .{},
     slots: [client.MAX_OUTPUTS]BarSurface = @splat(BarSurface{}),
+    panel: panel.Panel = .{},
+    cfg: cfg_mod.Config = .{},
+    dnd: bool = false,
+    quit: bool = false,
+    pointer_x: i32 = 0,
+    pointer_y: i32 = 0,
 
-    fn onClick(ctx: *anyopaque, surface: *wl.wl_surface, x: i32) callconv(.c) void {
+    fn onClick(ctx: *anyopaque, surface: *wl.wl_surface, x: i32, y: i32) callconv(.c) void {
         const self: *App = @ptrCast(@alignCast(ctx));
-        if (x < 0) return;
+        self.pointer_x = x;
+        self.pointer_y = y;
+        if (self.panel.layer != null and self.panel.surface == surface) {
+            // Dashboard hit regions arrive with the dashboard renderer.
+            return;
+        }
+        if (x < 0 or y < 0) return;
         for (&self.slots, 0..) |*slot, index| {
             if (slot.layer == null or slot.surface != surface) continue;
             const output = &self.session.output_states[index];
@@ -184,10 +199,57 @@ pub const App = struct {
         }
     }
 
+    fn onMotion(ctx: *anyopaque, surface: *wl.wl_surface, x: i32, y: i32) callconv(.c) void {
+        _ = surface;
+        const self: *App = @ptrCast(@alignCast(ctx));
+        self.pointer_x = x;
+        self.pointer_y = y;
+    }
+
+    fn onKey(ctx: *anyopaque, raw: u32) callconv(.c) void {
+        const self: *App = @ptrCast(@alignCast(ctx));
+        if (!self.panel.isOpen()) return;
+        const key = panel.decodeKey(raw) orelse return;
+        switch (key) {
+            .escape => self.closePanel(),
+            else => {},
+        }
+    }
+
+    fn openPanel(self: *App) void {
+        if (self.panel.isOpen()) return;
+        self.panel.show(&self.session.g, &self.cfg) catch |err| {
+            std.debug.print("darth: panel: {s}\n", .{@errorName(err)});
+            self.panel.deinit();
+        };
+    }
+
+    fn closePanel(self: *App) void {
+        if (!self.panel.isOpen()) return;
+        self.panel.deinit();
+    }
+
+    fn applyCommand(ctx: *anyopaque, cmd: ctl.Command) void {
+        const self: *App = @ptrCast(@alignCast(ctx));
+        switch (cmd) {
+            .toggle_dashboard => if (self.panel.isOpen()) self.closePanel() else self.openPanel(),
+            .close => self.closePanel(),
+            .reload => {
+                self.cfg = cfg_mod.reload();
+                self.data.revision +%= 1;
+            },
+            .quit => self.quit = true,
+            .dnd_toggle => self.dnd = !self.dnd,
+        }
+    }
+
     // Reconcile after dispatch so a remove/add pair in one batch can reuse a slot.
     fn syncOutputs(self: *App) !void {
         const session = self.session;
-        if (session.seat) |seat| wl.darth_seat_click(seat, self, onClick);
+        if (session.seat) |seat| {
+            wl.darth_seat_input(seat, self, onClick, onMotion, onKey);
+            wl.darth_seat_enable_keyboard(seat, @intFromBool(self.panel.isOpen()));
+        }
         for (&self.slots, 0..) |*slot, i| {
             const name = session.output_names[i];
             if (slot.output_name != name) {
@@ -197,9 +259,11 @@ pub const App = struct {
             }
             try slot.renderPending(&session.g, session.output_states[i], &self.data);
         }
+        if (self.panel.isOpen()) try self.panel.render(&session.g, &self.data.info);
     }
 
     pub fn cleanup(self: *App) void {
+        self.panel.deinit();
         for (&self.slots) |*slot| slot.deinit();
     }
 
@@ -217,10 +281,23 @@ pub const App = struct {
         if (darth_epoll_add(ep_fd, wl_fd) != 0) return error.EpollAddFailed;
         if (darth_epoll_add(ep_fd, sig_fd) != 0) return error.EpollAddFailed;
 
+        self.cfg = cfg_mod.reload();
+        self.dnd = self.cfg.dnd;
+        var server: ?ctl.Server = null;
+        defer {
+            if (server) |*s| s.deinit();
+        }
+        if (ctl.Server.init()) |s| {
+            server = s;
+            if (darth_epoll_add(ep_fd, server.?.fd) != 0) return error.EpollAddFailed;
+        } else |err| {
+            std.debug.print("darth: control socket unavailable: {s}\n", .{@errorName(err)});
+        }
+
         defer self.data.deinit();
         try self.data.init(ep_fd);
         var out_armed = false;
-        while (!self.session.closed) {
+        while (!self.session.closed and !self.quit) {
             try self.syncOutputs();
             if (wl.wl_display_prepare_read(display) != 0) {
                 // Events already queued: dispatch them before sleeping.
@@ -253,10 +330,12 @@ pub const App = struct {
             }
             var wl_ready = false;
             var sig_ready = false;
+            var ctl_ready = false;
             const ready_count: usize = @intCast(n);
             for (fds[0..ready_count], evs[0..ready_count]) |fd, events| {
                 if (fd == wl_fd and (events & EV_READ) != 0) wl_ready = true;
                 if (fd == sig_fd) sig_ready = true;
+                if (server != null and fd == server.?.fd) ctl_ready = true;
             }
             if (wl_ready) {
                 if (wl.wl_display_read_events(display) < 0) break;
@@ -272,8 +351,14 @@ pub const App = struct {
                 if (seen & 3 != 0) break;
             }
             if (wl.wl_display_dispatch_pending(display) < 0) break;
+            if (ctl_ready) {
+                if (server) |*s| s.acceptAll(applyCommand, self);
+            }
+            if (self.quit) break;
             for (fds[0..ready_count]) |fd| {
-                if (fd != wl_fd and fd != sig_fd) try self.data.dispatch(fd);
+                if (fd == wl_fd or fd == sig_fd) continue;
+                if (server != null and fd == server.?.fd) continue;
+                try self.data.dispatch(fd);
             }
         }
     }
