@@ -29,6 +29,9 @@ log="$(mktemp "${TMPDIR:-/tmp}/darth-clean.XXXXXX")" || { echo "clean_exit: FAIL
 pid=""
 
 is_running() {
+    case "${1:-}" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
     _p="$1"
     if [ -r "/proc/$_p/stat" ]; then
         _state="$(awk '{print $3}' "/proc/$_p/stat" 2>/dev/null)"
@@ -59,7 +62,10 @@ cleanup() {
     pid=""
     rm -f "$log"
 }
-trap cleanup 0 1 2 15
+trap cleanup 0
+trap 'exit 129' 1
+trap 'exit 130' 2
+trap 'exit 143' 15
 
 "$bin" >"$log" 2>&1 &
 pid=$!

@@ -33,6 +33,7 @@ CONF="$RT/mango.conf"
 LOGDIR="$RT/log"
 mkdir -p "$LOGDIR"
 MANGO_PID=""
+CMD_PID=""
 RT_OWNED=1
 
 kill_tagged() {
@@ -41,13 +42,14 @@ kill_tagged() {
         [ -d "$_p" ] || continue
         _pid="${_p#/proc/}"
         [ "$_pid" = "$$" ] && continue
-        _comm="$(cat "$_p/comm" 2>/dev/null || true)"
+        _comm=""
+        read -r _comm < "$_p/comm" 2>/dev/null || true
         case "$_comm" in
-            darth|mango|mmsg|grim|timeout) ;;
+            darth|mango|mmsg|grim|timeout|strace) ;;
             *) continue ;;
         esac
         [ -r "$_p/environ" ] || continue
-        if tr '\0' '\n' < "$_p/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$RT"; then
+        if tr '\0' '\n' < "$_p/environ" 2>/dev/null | grep -Fqx "XDG_RUNTIME_DIR=$RT"; then
             kill "-$_sig" "$_pid" 2>/dev/null || true
         fi
     done
@@ -57,15 +59,32 @@ cleanup() {
     if [ -n "$MANGO_PID" ]; then
         kill -TERM "$MANGO_PID" 2>/dev/null || true
     fi
+    if [ -n "$CMD_PID" ]; then
+        kill -TERM "$CMD_PID" 2>/dev/null || true
+    fi
     kill_tagged 15
+    _i=0
+    while [ "$_i" -lt 10 ]; do
+        _alive=0
+        if [ -n "$MANGO_PID" ] && kill -0 "$MANGO_PID" 2>/dev/null; then
+            _alive=1
+        fi
+        if [ -n "$CMD_PID" ] && kill -0 "$CMD_PID" 2>/dev/null; then
+            _alive=1
+        fi
+        [ "$_alive" -eq 0 ] && break
+        sleep 0.05
+        _i=$((_i + 1))
+    done
     if [ -n "$MANGO_PID" ]; then
-        _i=0
-        while [ "$_i" -lt 10 ] && kill -0 "$MANGO_PID" 2>/dev/null; do
-            sleep 0.05
-            _i=$((_i + 1))
-        done
         kill -KILL "$MANGO_PID" 2>/dev/null || true
         wait "$MANGO_PID" 2>/dev/null || true
+        MANGO_PID=""
+    fi
+    if [ -n "$CMD_PID" ]; then
+        kill -KILL "$CMD_PID" 2>/dev/null || true
+        wait "$CMD_PID" 2>/dev/null || true
+        CMD_PID=""
     fi
     kill_tagged 9
     if [ "$RT_OWNED" -eq 1 ] && [ -n "${RT:-}" ] && [ -d "$RT" ]; then
@@ -85,11 +104,13 @@ trap 'exit 129' 1
 trap 'exit 130' 2
 trap 'exit 143' 15
 
-# Drop any host compositor signature before spawning anything.
+# Drop any host compositor/display hints before spawning anything.
 unset MANGO_INSTANCE_SIGNATURE
+unset WAYLAND_SOCKET
+unset WAYLAND_DISPLAY
 export XDG_RUNTIME_DIR="$RT"
 
-env -u MANGO_INSTANCE_SIGNATURE XDG_RUNTIME_DIR="$RT" \
+env -u MANGO_INSTANCE_SIGNATURE -u WAYLAND_SOCKET -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$RT" \
     WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman \
     mango -c "$CONF" >"$LOGDIR/mango.log" 2>&1 &
 MANGO_PID=$!
@@ -146,7 +167,12 @@ WAYLAND_DISPLAY="$(basename "$sock")"
 export WAYLAND_DISPLAY
 export DARTH_VIRTUAL_SESSION_RT="$RT"
 
-"$@"
+# Run the wrapped command in the background and wait for it, so signals
+# interrupt the wait immediately and cleanup can terminate the command.
+"$@" &
+CMD_PID=$!
+wait "$CMD_PID"
 cmd_rc=$?
+CMD_PID=""
 exit "$cmd_rc"
 

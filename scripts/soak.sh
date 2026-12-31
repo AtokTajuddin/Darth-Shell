@@ -20,7 +20,7 @@ usage() {
 pid="$1"
 duration="${2:-86400}"
 interval="${3:-60}"
-log="${4:-/tmp/darth-soak.csv}"
+log="${4-/tmp/darth-soak.csv}"
 
 is_uint() {
     case "$1" in

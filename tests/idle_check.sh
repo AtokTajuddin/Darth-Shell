@@ -39,7 +39,10 @@ done
 tmp="$(mktemp "${TMPDIR:-/tmp}/darth-idle.XXXXXX")" || { echo "idle_check: FAIL: mktemp failed" >&2; exit 2; }
 errlog="$tmp.err"
 cleanup_tmp() { rm -f "$tmp" "$errlog"; }
-trap cleanup_tmp 0 1 2 15
+trap cleanup_tmp 0
+trap 'exit 129' 1
+trap 'exit 130' 2
+trap 'exit 143' 15
 
 # Inherits WAYLAND_DISPLAY / XDG_RUNTIME_DIR (pointing at the virtual session).
 strace -c -f -e trace=epoll_wait,epoll_pwait,epoll_ctl -o "$tmp" timeout "$DURATION" "$bin" >/dev/null 2>"$errlog"
