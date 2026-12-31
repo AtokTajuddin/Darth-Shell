@@ -4,7 +4,7 @@ const app_mod = @import("app.zig");
 const config = @import("config.zig");
 const ctl = @import("ctl.zig");
 
-pub const version_string = "darth 0.1.0-m1";
+pub const version_string = "darth 0.1.0-m2";
 
 fn print(fd: c_int, s: []const u8) void {
     _ = std.c.write(fd, s.ptr, s.len);
@@ -84,7 +84,7 @@ test {
 }
 
 test "version string" {
-    try std.testing.expectEqualStrings("darth 0.1.0-m1", version_string);
+    try std.testing.expectEqualStrings("darth 0.1.0-m2", version_string);
 }
 
 test "minVersion" {
