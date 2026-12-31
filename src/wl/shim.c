@@ -49,6 +49,13 @@ void darth_surface_commit(struct wl_surface *s) {
 struct wl_callback *darth_surface_frame(struct wl_surface *s) {
     return wl_surface_frame(s);
 }
+/* Sets an empty input region so pointer events pass through the surface. */
+void darth_surface_ignore_input(struct wl_compositor *compositor, struct wl_surface *surface) {
+    struct wl_region *region = wl_compositor_create_region(compositor);
+    if (!region) return;
+    wl_surface_set_input_region(surface, region);
+    wl_region_destroy(region);
+}
 struct wl_proxy *darth_layer_shell_get_surface(struct wl_proxy *shell, struct wl_surface *s, struct wl_output *o, uint32_t layer, const char *namespace) {
     return (struct wl_proxy *)zwlr_layer_shell_v1_get_layer_surface((struct zwlr_layer_shell_v1 *)shell, s, o, layer, namespace);
 }

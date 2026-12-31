@@ -1,6 +1,17 @@
 const std = @import("std");
 
-pub const Command = enum { toggle_dashboard, toggle_launcher, close, reload, quit, dnd_toggle };
+pub const Command = union(enum) {
+    toggle_dashboard,
+    toggle_launcher,
+    close,
+    reload,
+    quit,
+    dnd_toggle,
+    volume_up,
+    volume_down,
+    volume_mute,
+    osd_volume: u8,
+};
 
 pub fn parseCommand(line: []const u8) ?Command {
     const t = std.mem.trim(u8, line, " \t\r\n");
@@ -10,10 +21,18 @@ pub fn parseCommand(line: []const u8) ?Command {
     if (std.mem.eql(u8, t, "reload")) return .reload;
     if (std.mem.eql(u8, t, "quit")) return .quit;
     if (std.mem.eql(u8, t, "dnd toggle")) return .dnd_toggle;
+    if (std.mem.eql(u8, t, "volume up")) return .volume_up;
+    if (std.mem.eql(u8, t, "volume down")) return .volume_down;
+    if (std.mem.eql(u8, t, "volume mute")) return .volume_mute;
+    if (std.mem.startsWith(u8, t, "osd volume ")) {
+        const value = std.fmt.parseInt(u8, t["osd volume ".len..], 10) catch return null;
+        if (value > 100) return null;
+        return .{ .osd_volume = value };
+    }
     return null;
 }
 
-pub fn commandLine(cmd: Command) []const u8 {
+pub fn commandLine(cmd: Command, buf: []u8) []const u8 {
     return switch (cmd) {
         .toggle_dashboard => "toggle dashboard\n",
         .toggle_launcher => "toggle launcher\n",
@@ -21,6 +40,10 @@ pub fn commandLine(cmd: Command) []const u8 {
         .reload => "reload\n",
         .quit => "quit\n",
         .dnd_toggle => "dnd toggle\n",
+        .volume_up => "volume up\n",
+        .volume_down => "volume down\n",
+        .volume_mute => "volume mute\n",
+        .osd_volume => |value| std.fmt.bufPrint(buf, "osd volume {d}\n", .{value}) catch "",
     };
 }
 
@@ -146,7 +169,8 @@ fn sendOnce(cmd: Command) !void {
     var addr: sockaddr_un = undefined;
     const addr_len = fillAddr(&addr, path);
     if (connect(fd, &addr, addr_len) != 0) return error.ConnectFailed;
-    const line = commandLine(cmd);
+    var line_buf: [32]u8 = undefined;
+    const line = commandLine(cmd, &line_buf);
     var written: usize = 0;
     while (written < line.len) {
         const n = write(fd, line.ptr + written, line.len - written);
@@ -177,15 +201,33 @@ test "parseCommand handles every command and ignores invalid lines" {
     try std.testing.expectEqual(@as(?Command, .toggle_dashboard), parseCommand("  toggle dashboard\r\n"));
     try std.testing.expectEqual(@as(?Command, .toggle_launcher), parseCommand("toggle launcher"));
     try std.testing.expectEqual(@as(?Command, .toggle_launcher), parseCommand("  toggle launcher\r\n"));
-    try std.testing.expectEqualStrings("toggle launcher\n", commandLine(.toggle_launcher));
+    var line_buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("toggle launcher\n", commandLine(.toggle_launcher, &line_buf));
     try std.testing.expectEqual(@as(?Command, .close), parseCommand("close"));
     try std.testing.expectEqual(@as(?Command, .reload), parseCommand("reload"));
     try std.testing.expectEqual(@as(?Command, .quit), parseCommand("quit"));
     try std.testing.expectEqual(@as(?Command, .dnd_toggle), parseCommand("dnd toggle"));
+    try std.testing.expectEqual(@as(?Command, .volume_up), parseCommand("volume up"));
+    try std.testing.expectEqual(@as(?Command, .volume_down), parseCommand("volume down"));
+    try std.testing.expectEqual(@as(?Command, .volume_mute), parseCommand("volume mute"));
+    try std.testing.expectEqual(@as(?Command, .{ .osd_volume = 65 }), parseCommand("osd volume 65"));
+    try std.testing.expectEqual(@as(?Command, .{ .osd_volume = 0 }), parseCommand("osd volume 0"));
+    try std.testing.expectEqual(@as(?Command, .{ .osd_volume = 100 }), parseCommand("osd volume 100"));
+    try std.testing.expectEqualStrings("volume up\n", commandLine(.volume_up, &line_buf));
+    try std.testing.expectEqualStrings("volume down\n", commandLine(.volume_down, &line_buf));
+    try std.testing.expectEqualStrings("volume mute\n", commandLine(.volume_mute, &line_buf));
+    try std.testing.expectEqualStrings("osd volume 65\n", commandLine(.{ .osd_volume = 65 }, &line_buf));
     try std.testing.expectEqual(@as(?Command, null), parseCommand(""));
     try std.testing.expectEqual(@as(?Command, null), parseCommand("toggle"));
     try std.testing.expectEqual(@as(?Command, null), parseCommand("close now"));
     try std.testing.expectEqual(@as(?Command, null), parseCommand("unknown"));
+    try std.testing.expectEqual(@as(?Command, null), parseCommand("volume"));
+    try std.testing.expectEqual(@as(?Command, null), parseCommand("volume louder"));
+    try std.testing.expectEqual(@as(?Command, null), parseCommand("osd volume"));
+    try std.testing.expectEqual(@as(?Command, null), parseCommand("osd volume 101"));
+    try std.testing.expectEqual(@as(?Command, null), parseCommand("osd volume -1"));
+    try std.testing.expectEqual(@as(?Command, null), parseCommand("osd volume abc"));
+    try std.testing.expectEqual(@as(?Command, null), parseCommand("osd volume 65 extra"));
 }
 
 test "socketPath uses XDG_RUNTIME_DIR and falls back to /tmp" {

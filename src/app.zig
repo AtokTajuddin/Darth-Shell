@@ -14,6 +14,8 @@ const panel = @import("shell/panel.zig");
 const dashboard = @import("shell/dashboard.zig");
 const launcher = @import("shell/launcher.zig");
 const launcher_overlay = @import("shell/launcher_overlay.zig");
+const osd = @import("shell/osd.zig");
+const osd_overlay = @import("shell/osd_overlay.zig");
 const notify = @import("services/notify.zig");
 const apps = @import("services/apps.zig");
 
@@ -178,6 +180,8 @@ fn flushOutcome(res: i32, eagain: bool) FlushOutcome {
 
 /// Stats refresh interval while the dashboard is open.
 const STATS_INTERVAL_MS: u32 = 1000;
+/// How long the volume OSD stays visible after the last change.
+const OSD_HIDE_MS: u32 = 1500;
 /// Fixed notification storage for one dashboard model build.
 const MAX_NOTIFICATIONS: usize = 8;
 /// Fixed launcher query and result snapshot storage.
@@ -211,6 +215,37 @@ pub fn stepMonth(year: i32, month: u8, delta: i32) MonthStep {
         .year = @divFloor(total, 12),
         .month = @intCast(@mod(total, 12) + 1),
     };
+}
+
+/// Clamps a volume percentage to 0..100.
+pub fn clampVolume(value: i32) i32 {
+    return @max(0, @min(100, value));
+}
+
+/// OSD model shown right after a relative volume step on the current audio value.
+pub fn predictedStepModel(audio: c_int, delta: i32) osd.Model {
+    if (audio == -2) return .{ .kind = .volume, .value = 0, .unavailable = true };
+    const muted = audio == -1;
+    const base: i32 = if (audio >= 0 and audio <= 100) audio else 0;
+    return .{ .kind = .volume, .value = clampVolume(base + delta), .muted = muted };
+}
+
+/// OSD model shown right after toggling mute on the current audio value.
+pub fn predictedMuteModel(audio: c_int) osd.Model {
+    const value: i32 = if (audio >= 0 and audio <= 100) audio else 0;
+    return .{
+        .kind = .volume,
+        .value = value,
+        .muted = audio != -1,
+        .unavailable = audio == -2,
+    };
+}
+
+/// OSD model for an observed live audio value (-2 unavailable, -1 muted).
+pub fn audioOsdModel(audio: c_int, last_level: i32) osd.Model {
+    if (audio == -2) return .{ .kind = .volume, .value = 0, .unavailable = true };
+    if (audio == -1) return .{ .kind = .volume, .value = clampVolume(last_level), .muted = true };
+    return .{ .kind = .volume, .value = clampVolume(audio) };
 }
 
 const LocalDate = struct { year: i32, month: u8, day: u8 };
@@ -258,6 +293,11 @@ pub const App = struct {
     slots: [client.MAX_OUTPUTS]BarSurface = @splat(BarSurface{}),
     panel: panel.Panel = .{},
     launcher: launcher_overlay.LauncherOverlay = .{},
+    osd_surface: osd_overlay.OsdOverlay = .{},
+    osd_model: osd.Model = .{},
+    osd_timer: c_int = -1,
+    last_audio: c_int = -2,
+    last_audio_level: i32 = 0,
     apps: ?apps.Service = null,
     launcher_query: [LAUNCHER_QUERY_BUF]u8 = undefined,
     launcher_query_len: usize = 0,
@@ -458,6 +498,50 @@ pub const App = struct {
         self.launcher.deinit();
     }
 
+    fn setOsd(self: *App, model: osd.Model) void {
+        self.osd_model = model;
+        self.showOsd();
+    }
+
+    /// Shows the OSD surface (creating it when closed) and restarts the hide timer.
+    fn showOsd(self: *App) void {
+        if (self.session.g.compositor == null or self.session.g.layer_shell == null) return;
+        if (!self.osd_surface.isOpen()) {
+            self.osd_surface.show(&self.session.g) catch |err| {
+                std.debug.print("darth: osd: {s}\n", .{@errorName(err)});
+                self.osd_surface.deinit();
+                return;
+            };
+        }
+        if (self.osd_timer >= 0) _ = darth_timer_set(self.osd_timer, OSD_HIDE_MS);
+        self.data.revision +%= 1;
+    }
+
+    fn hideOsd(self: *App) void {
+        if (self.osd_timer >= 0) _ = darth_timer_set(self.osd_timer, 0);
+        if (!self.osd_surface.isOpen()) return;
+        self.osd_surface.deinit();
+    }
+
+    fn adjustVolume(self: *App, delta: i32) void {
+        self.data.volumeStep(delta);
+        self.setOsd(predictedStepModel(self.data.info.audio, delta));
+    }
+
+    fn toggleVolumeMute(self: *App) void {
+        self.data.volumeToggleMute();
+        self.setOsd(predictedMuteModel(self.data.info.audio));
+    }
+
+    /// Shows the OSD whenever the live audio value changed since the last check.
+    fn syncAudioOsd(self: *App) void {
+        const audio = self.data.info.audio;
+        if (audio == self.last_audio) return;
+        self.last_audio = audio;
+        if (audio >= 0 and audio <= 100) self.last_audio_level = audio;
+        self.setOsd(audioOsdModel(audio, self.last_audio_level));
+    }
+
     fn refreshLauncherResults(self: *App) void {
         const svc = if (self.apps) |*s| s else {
             self.launcher_result_count = 0;
@@ -551,7 +635,16 @@ pub const App = struct {
                 self.data.setDnd(!self.data.dnd());
                 self.dnd = self.data.dnd();
                 self.data.revision +%= 1;
-            }
+            },
+            .volume_up => self.adjustVolume(5),
+            .volume_down => self.adjustVolume(-5),
+            .volume_mute => self.toggleVolumeMute(),
+            .osd_volume => |value| self.setOsd(.{
+                .kind = .volume,
+                .value = @intCast(value),
+                .muted = false,
+                .unavailable = false,
+            }),
         }
     }
 
@@ -597,9 +690,18 @@ pub const App = struct {
                 try self.launcher.render(&session.g, font, &model, self.data.revision);
             }
         }
+        if (self.osd_surface.isOpen()) {
+            if (self.data.info.font) |font| {
+                var model = self.osd_model;
+                model.kind = .volume;
+                model.accent = self.cfg.accent;
+                try self.osd_surface.render(&session.g, font, &model, self.data.revision);
+            }
+        }
     }
 
     pub fn cleanup(self: *App) void {
+        self.osd_surface.deinit();
         self.launcher.deinit();
         self.panel.deinit();
         for (&self.slots) |*slot| slot.deinit();
@@ -625,6 +727,12 @@ pub const App = struct {
         defer _ = close(stats_fd);
         if (darth_epoll_add(ep_fd, stats_fd) != 0) return error.EpollAddFailed;
         self.stats_timer = stats_fd;
+        // OSD hide timer also stays disarmed until an OSD change is shown.
+        const osd_fd = darth_timer_create();
+        if (osd_fd < 0) return error.TimerFailed;
+        defer _ = close(osd_fd);
+        if (darth_epoll_add(ep_fd, osd_fd) != 0) return error.EpollAddFailed;
+        self.osd_timer = osd_fd;
 
         self.cfg = cfg_mod.reload();
         self.dnd = self.cfg.dnd;
@@ -684,11 +792,13 @@ pub const App = struct {
             var sig_ready = false;
             var ctl_ready = false;
             var stats_ready = false;
+            var osd_ready = false;
             const ready_count: usize = @intCast(n);
             for (fds[0..ready_count], evs[0..ready_count]) |fd, events| {
                 if (fd == wl_fd and (events & EV_READ) != 0) wl_ready = true;
                 if (fd == sig_fd) sig_ready = true;
                 if (fd == stats_fd) stats_ready = true;
+                if (fd == osd_fd) osd_ready = true;
                 if (server != null and fd == server.?.fd) ctl_ready = true;
             }
             if (wl_ready) {
@@ -708,6 +818,15 @@ pub const App = struct {
                 if (seen & 3 != 0) break;
             }
             if (wl.wl_display_dispatch_pending(display) < 0) break;
+            // Hide an expired OSD before handling a fresh ctl command so a
+            // command arriving in the same wakeup keeps its new OSD visible.
+            if (osd_ready) {
+                darth_timer_drain(osd_fd);
+                if (self.osd_surface.isOpen()) {
+                    self.hideOsd();
+                    self.data.revision +%= 1;
+                }
+            }
             if (ctl_ready) {
                 if (server) |*s| s.acceptAll(applyCommand, self);
             }
@@ -721,10 +840,11 @@ pub const App = struct {
                 }
             }
             for (fds[0..ready_count]) |fd| {
-                if (fd == wl_fd or fd == sig_fd or fd == stats_fd) continue;
+                if (fd == wl_fd or fd == sig_fd or fd == stats_fd or fd == osd_fd) continue;
                 if (server != null and fd == server.?.fd) continue;
                 try self.data.dispatch(fd);
             }
+            self.syncAudioOsd();
         }
     }
 };
@@ -797,6 +917,84 @@ test "launcher query helpers append printable bytes, backspace and cap at 127" {
     }
     try std.testing.expectEqual(@as(usize, LAUNCHER_QUERY_MAX), len);
     try std.testing.expect(len < buf.len);
+}
+
+test "predictedStepModel clamps 0..100 and keeps muted and unavailable" {
+    const up = predictedStepModel(60, 5);
+    try std.testing.expectEqual(@as(i32, 65), up.value);
+    try std.testing.expect(!up.muted);
+    try std.testing.expect(!up.unavailable);
+    try std.testing.expectEqual(@as(i32, 100), predictedStepModel(98, 5).value);
+    try std.testing.expectEqual(@as(i32, 0), predictedStepModel(2, -5).value);
+    const muted = predictedStepModel(-1, 5);
+    try std.testing.expect(muted.muted);
+    try std.testing.expectEqual(@as(i32, 5), muted.value);
+    const unavailable = predictedStepModel(-2, 5);
+    try std.testing.expect(unavailable.unavailable);
+    try std.testing.expectEqual(@as(i32, 0), unavailable.value);
+}
+
+test "predictedMuteModel toggles muted and handles unavailable" {
+    const unmuted = predictedMuteModel(40);
+    try std.testing.expect(unmuted.muted);
+    try std.testing.expectEqual(@as(i32, 40), unmuted.value);
+    try std.testing.expect(!unmuted.unavailable);
+    const muted = predictedMuteModel(-1);
+    try std.testing.expect(!muted.muted);
+    try std.testing.expectEqual(@as(i32, 0), muted.value);
+    const none = predictedMuteModel(-2);
+    try std.testing.expect(none.unavailable);
+    try std.testing.expectEqual(@as(i32, 0), none.value);
+}
+
+test "audioOsdModel maps unavailable, muted and level" {
+    const none = audioOsdModel(-2, 40);
+    try std.testing.expect(none.unavailable);
+    try std.testing.expectEqual(@as(i32, 0), none.value);
+    const muted = audioOsdModel(-1, 40);
+    try std.testing.expect(muted.muted);
+    try std.testing.expectEqual(@as(i32, 40), muted.value);
+    const level = audioOsdModel(65, 0);
+    try std.testing.expectEqual(@as(i32, 65), level.value);
+    try std.testing.expect(!level.muted);
+    try std.testing.expect(!level.unavailable);
+}
+
+test "syncAudioOsd tracks changes and keeps the last level while muted" {
+    var session: client.Session = .{ .display = undefined };
+    var app: App = .{ .session = &session };
+    app.data.info.audio = 65;
+    app.syncAudioOsd();
+    try std.testing.expectEqual(@as(c_int, 65), app.last_audio);
+    try std.testing.expectEqual(@as(i32, 65), app.last_audio_level);
+    try std.testing.expectEqual(@as(i32, 65), app.osd_model.value);
+    try std.testing.expect(!app.osd_model.muted);
+    app.data.info.audio = -1;
+    app.syncAudioOsd();
+    try std.testing.expect(app.osd_model.muted);
+    try std.testing.expectEqual(@as(i32, 65), app.osd_model.value);
+    app.data.info.audio = -2;
+    app.syncAudioOsd();
+    try std.testing.expect(app.osd_model.unavailable);
+    try std.testing.expectEqual(@as(i32, 0), app.osd_model.value);
+}
+
+test "osd volume preview and volume commands update the OSD model" {
+    var session: client.Session = .{ .display = undefined };
+    var app: App = .{ .session = &session };
+    App.applyCommand(&app, .{ .osd_volume = 65 });
+    try std.testing.expectEqual(@as(i32, 65), app.osd_model.value);
+    try std.testing.expect(!app.osd_model.muted);
+    try std.testing.expect(!app.osd_model.unavailable);
+    app.data.info.audio = 60;
+    App.applyCommand(&app, .volume_up);
+    try std.testing.expectEqual(@as(i32, 65), app.osd_model.value);
+    // The predicted model uses the live info value, which updates on dispatch.
+    App.applyCommand(&app, .volume_down);
+    try std.testing.expectEqual(@as(i32, 55), app.osd_model.value);
+    App.applyCommand(&app, .volume_mute);
+    try std.testing.expect(app.osd_model.muted);
+    try std.testing.expectEqual(@as(i32, 60), app.osd_model.value);
 }
 
 test "a closed layer stays closed until its output changes" {

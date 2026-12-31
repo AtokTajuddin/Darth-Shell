@@ -65,6 +65,7 @@ pub extern "c" fn darth_surface_damage_buffer(s: *wl_surface, x: i32, y: i32, w:
 pub extern "c" fn darth_surface_destroy(s: *wl_surface) void;
 pub extern "c" fn darth_surface_commit(s: *wl_surface) void;
 pub extern "c" fn darth_surface_frame(s: *wl_surface) ?*wl_callback;
+pub extern "c" fn darth_surface_ignore_input(compositor: *wl_compositor, surface: *wl_surface) void;
 pub extern "c" fn darth_layer_shell_get_surface(shell: *wl_proxy, s: *wl_surface, o: ?*wl_output, layer: u32, namespace: [*:0]const u8) ?*wl_proxy;
 pub extern "c" fn darth_layer_surface_set_size(ls: *wl_proxy, w: u32, h: u32) void;
 pub extern "c" fn darth_layer_surface_set_anchor(ls: *wl_proxy, anchor: u32) void;

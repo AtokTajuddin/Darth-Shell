@@ -11,12 +11,26 @@ fn print(fd: c_int, s: []const u8) void {
 }
 
 fn parseCli(args: []const [*:0]const u8) ?ctl.Command {
-    if (args.len >= 3) {
+    if (args.len >= 4) {
+        const a1 = std.mem.span(args[1]);
+        const a2 = std.mem.span(args[2]);
+        const a3 = std.mem.span(args[3]);
+        if (args.len == 4 and std.mem.eql(u8, a1, "osd") and std.mem.eql(u8, a2, "volume")) {
+            const value = std.fmt.parseInt(u8, a3, 10) catch return null;
+            if (value > 100) return null;
+            return .{ .osd_volume = value };
+        }
+        return null;
+    }
+    if (args.len == 3) {
         const a1 = std.mem.span(args[1]);
         const a2 = std.mem.span(args[2]);
         if (std.mem.eql(u8, a1, "toggle") and std.mem.eql(u8, a2, "dashboard")) return .toggle_dashboard;
         if (std.mem.eql(u8, a1, "toggle") and std.mem.eql(u8, a2, "launcher")) return .toggle_launcher;
         if (std.mem.eql(u8, a1, "dnd") and std.mem.eql(u8, a2, "toggle")) return .dnd_toggle;
+        if (std.mem.eql(u8, a1, "volume") and std.mem.eql(u8, a2, "up")) return .volume_up;
+        if (std.mem.eql(u8, a1, "volume") and std.mem.eql(u8, a2, "down")) return .volume_down;
+        if (std.mem.eql(u8, a1, "volume") and std.mem.eql(u8, a2, "mute")) return .volume_mute;
         return null;
     }
     if (args.len == 2) {
@@ -54,7 +68,7 @@ pub fn main(init: std.process.Init) !void {
             };
             return;
         }
-        print(2, "usage: darth [--version|--probe|toggle dashboard|toggle launcher|close|reload|quit|dnd toggle]\n");
+        print(2, "usage: darth [--version|--probe|toggle dashboard|toggle launcher|volume up|volume down|volume mute|osd volume <0-100>|close|reload|quit|dnd toggle]\n");
         std.process.exit(1);
     }
     if (ctl.probe()) {
@@ -81,6 +95,8 @@ test {
     _ = @import("shell/panel.zig");
     _ = @import("shell/launcher.zig");
     _ = @import("shell/launcher_overlay.zig");
+    _ = @import("shell/osd.zig");
+    _ = @import("shell/osd_overlay.zig");
     _ = @import("services/apps.zig");
     _ = @import("config.zig");
     _ = @import("ctl.zig");
@@ -89,6 +105,21 @@ test {
 
 test "version string" {
     try std.testing.expectEqualStrings("darth 0.1.0-m2", version_string);
+}
+
+test "parseCli accepts volume commands and the OSD preview" {
+    const up = [_][*:0]const u8{ "darth", "volume", "up" };
+    const down = [_][*:0]const u8{ "darth", "volume", "down" };
+    const mute = [_][*:0]const u8{ "darth", "volume", "mute" };
+    const osd = [_][*:0]const u8{ "darth", "osd", "volume", "65" };
+    const osd_bad = [_][*:0]const u8{ "darth", "osd", "volume", "101" };
+    const launcher = [_][*:0]const u8{ "darth", "toggle", "launcher" };
+    try std.testing.expectEqual(@as(?ctl.Command, .volume_up), parseCli(&up));
+    try std.testing.expectEqual(@as(?ctl.Command, .volume_down), parseCli(&down));
+    try std.testing.expectEqual(@as(?ctl.Command, .volume_mute), parseCli(&mute));
+    try std.testing.expectEqual(@as(?ctl.Command, .{ .osd_volume = 65 }), parseCli(&osd));
+    try std.testing.expectEqual(@as(?ctl.Command, null), parseCli(&osd_bad));
+    try std.testing.expectEqual(@as(?ctl.Command, .toggle_launcher), parseCli(&launcher));
 }
 
 test "minVersion" {
