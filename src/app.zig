@@ -11,6 +11,8 @@ const live = @import("services/live.zig");
 const cfg_mod = @import("config.zig");
 const ctl = @import("ctl.zig");
 const panel = @import("shell/panel.zig");
+const dashboard = @import("shell/dashboard.zig");
+const notify = @import("services/notify.zig");
 
 extern "c" fn darth_epoll_create() c_int;
 extern "c" fn darth_epoll_add(epfd: c_int, fd: c_int) c_int;
@@ -19,6 +21,10 @@ extern "c" fn darth_epoll_wait_events(epfd: c_int, out_fds: [*]c_int, out_events
 extern "c" fn darth_errno_is_again() c_int;
 extern "c" fn darth_signalfd_create() c_int;
 extern "c" fn darth_signalfd_drain(fd: c_int) c_int;
+extern "c" fn darth_local_date(year: *c_int, month: *c_int, day: *c_int) c_int;
+extern "c" fn darth_timer_create() c_int;
+extern "c" fn darth_timer_set(fd: c_int, ms: c_uint) c_int;
+extern "c" fn darth_timer_drain(fd: c_int) void;
 extern "c" fn close(fd: c_int) c_int;
 
 const LayerSurfaceListener = extern struct {
@@ -167,6 +173,62 @@ fn flushOutcome(res: i32, eagain: bool) FlushOutcome {
     return if (eagain) .wait_writable else .fatal;
 }
 
+/// Stats refresh interval while the dashboard is open.
+const STATS_INTERVAL_MS: u32 = 1000;
+/// Fixed notification storage for one dashboard model build.
+const MAX_NOTIFICATIONS: usize = 8;
+
+pub const MonthStep = struct { year: i32, month: u8 };
+
+/// Pure month arithmetic keeping the month in 1..12 and rolling the year.
+pub fn stepMonth(year: i32, month: u8, delta: i32) MonthStep {
+    const start: i32 = if (month >= 1 and month <= 12) month else 1;
+    const total = year * 12 + (start - 1) + delta;
+    return .{
+        .year = @divFloor(total, 12),
+        .month = @intCast(@mod(total, 12) + 1),
+    };
+}
+
+const LocalDate = struct { year: i32, month: u8, day: u8 };
+
+fn localDate() ?LocalDate {
+    var year: c_int = 0;
+    var month: c_int = 0;
+    var day: c_int = 0;
+    if (darth_local_date(&year, &month, &day) != 0) return null;
+    if (month < 1 or month > 12 or day < 1 or day > 31) return null;
+    return .{ .year = @intCast(year), .month = @intCast(month), .day = @intCast(day) };
+}
+
+/// Stack storage that keeps copied notification buffers alive for one draw.
+const NotificationStore = struct {
+    raw: [MAX_NOTIFICATIONS]notify.Notification = undefined,
+    items: [MAX_NOTIFICATIONS]dashboard.Notification = undefined,
+
+    fn load(self: *NotificationStore, data: *live.Live) []const dashboard.Notification {
+        const total = data.notifyCount();
+        const wanted = @min(total, MAX_NOTIFICATIONS);
+        var out: usize = 0;
+        while (out < wanted) {
+            // Entries are stored newest last; copy newest first.
+            const index = total - 1 - out;
+            if (!data.notifyGet(index, &self.raw[out])) break;
+            const raw = &self.raw[out];
+            self.items[out] = .{
+                .id = raw.id,
+                .app = notify.text(&raw.app),
+                .summary = notify.text(&raw.summary),
+                .body = notify.text(&raw.body),
+                .urgency = raw.urgency,
+                .age = "",
+            };
+            out += 1;
+        }
+        return self.items[0..out];
+    }
+};
+
 pub const App = struct {
     session: *client.Session,
     data: live.Live = .{},
@@ -177,13 +239,16 @@ pub const App = struct {
     quit: bool = false,
     pointer_x: i32 = 0,
     pointer_y: i32 = 0,
+    view_year: i32 = 2026,
+    view_month: u8 = 12,
+    stats_timer: c_int = -1,
 
     fn onClick(ctx: *anyopaque, surface: *wl.wl_surface, x: i32, y: i32) callconv(.c) void {
         const self: *App = @ptrCast(@alignCast(ctx));
         self.pointer_x = x;
         self.pointer_y = y;
-        if (self.panel.layer != null and self.panel.surface == surface) {
-            // Dashboard hit regions arrive with the dashboard renderer.
+        if (self.panel.isOpen() and self.panel.layer != null and self.panel.surface == surface) {
+            self.handlePanelClick(x, y);
             return;
         }
         if (x < 0 or y < 0) return;
@@ -196,6 +261,32 @@ pub const App = struct {
             const tag = content.tagAt(slot.frames[0].buffer.w, @intCast(x), monitor) orelse return;
             if (tag > 0) mango.darth_mango_view(tag);
             return;
+        }
+    }
+
+    fn handlePanelClick(self: *App, x: i32, y: i32) void {
+        const w = if (self.panel.frames[0].buffer.w != 0) self.panel.frames[0].buffer.w else self.panel.width;
+        const h = if (self.panel.frames[0].buffer.h != 0) self.panel.frames[0].buffer.h else self.panel.height;
+        const action = dashboard.hit(w, h, x, y);
+        switch (action) {
+            .none => {},
+            .close => self.closePanel(),
+            .dnd_toggle => {
+                self.data.setDnd(!self.data.dnd());
+                self.dnd = self.data.dnd();
+                self.data.revision +%= 1;
+            },
+            .dismiss => |slot| {
+                _ = slot;
+                var store: NotificationStore = .{};
+                const model = self.buildModel(&store);
+                if (dashboard.dismissId(&model, action)) |id| {
+                    self.data.notifyDismiss(id);
+                    self.data.revision +%= 1;
+                }
+            },
+            .prev_month => self.shiftMonth(-1),
+            .next_month => self.shiftMonth(1),
         }
     }
 
@@ -212,6 +303,8 @@ pub const App = struct {
         const key = panel.decodeKey(raw) orelse return;
         switch (key) {
             .escape => self.closePanel(),
+            .left => self.shiftMonth(-1),
+            .right => self.shiftMonth(1),
             else => {},
         }
     }
@@ -221,12 +314,55 @@ pub const App = struct {
         self.panel.show(&self.session.g, &self.cfg) catch |err| {
             std.debug.print("darth: panel: {s}\n", .{@errorName(err)});
             self.panel.deinit();
+            return;
         };
+        if (localDate()) |date| {
+            self.view_year = date.year;
+            self.view_month = date.month;
+        }
+        self.data.sampleStats();
+        self.data.revision +%= 1;
+        if (self.stats_timer >= 0) _ = darth_timer_set(self.stats_timer, STATS_INTERVAL_MS);
     }
 
     fn closePanel(self: *App) void {
         if (!self.panel.isOpen()) return;
+        if (self.stats_timer >= 0) _ = darth_timer_set(self.stats_timer, 0);
         self.panel.deinit();
+    }
+
+    fn shiftMonth(self: *App, delta: i32) void {
+        const next = stepMonth(self.view_year, self.view_month, delta);
+        self.view_year = next.year;
+        self.view_month = next.month;
+        self.data.revision +%= 1;
+    }
+
+    fn buildModel(self: *App, store: *NotificationStore) dashboard.Model {
+        const info = &self.data.info;
+        const notifications = store.load(&self.data);
+        const today: u8 = if (localDate()) |date| date.day else 1;
+        return .{
+            .clock = std.mem.sliceTo(&info.clock, 0),
+            .date = std.mem.sliceTo(&info.date, 0),
+            .year = self.view_year,
+            .month = self.view_month,
+            .today = today,
+            .dnd = self.data.dnd(),
+            .wifi = info.status.wifi == 1,
+            .bluetooth = info.status.bluetooth == 1,
+            .volume = info.audio,
+            .stats = .{
+                .cpu_pct = self.data.stats.cpu_pct,
+                .ram_used_kb = self.data.stats.ram_used_kb,
+                .ram_total_kb = self.data.stats.ram_total_kb,
+                .disk_pct = self.data.stats.disk_pct,
+                .net_rx_bps = self.data.stats.net_rx_bps,
+                .net_tx_bps = self.data.stats.net_tx_bps,
+            },
+            .notifications = notifications,
+            .accent = self.cfg.accent,
+        };
     }
 
     fn applyCommand(ctx: *anyopaque, cmd: ctl.Command) void {
@@ -235,6 +371,7 @@ pub const App = struct {
             .toggle_dashboard => if (self.panel.isOpen()) self.closePanel() else self.openPanel(),
             .close => self.closePanel(),
             .reload => {
+                self.closePanel();
                 self.cfg = cfg_mod.reload();
                 // Reload re-applies the config DND value, overriding a runtime toggle.
                 self.data.setDnd(self.cfg.dnd);
@@ -266,7 +403,13 @@ pub const App = struct {
             }
             try slot.renderPending(&session.g, session.output_states[i], &self.data);
         }
-        if (self.panel.isOpen()) try self.panel.render(&session.g, &self.data.info);
+        if (self.panel.isOpen()) {
+            if (self.data.info.font) |font| {
+                var store: NotificationStore = .{};
+                const model = self.buildModel(&store);
+                try self.panel.render(&session.g, font, &model, self.data.revision);
+            }
+        }
     }
 
     pub fn cleanup(self: *App) void {
@@ -287,6 +430,13 @@ pub const App = struct {
         defer _ = close(ep_fd);
         if (darth_epoll_add(ep_fd, wl_fd) != 0) return error.EpollAddFailed;
         if (darth_epoll_add(ep_fd, sig_fd) != 0) return error.EpollAddFailed;
+        // Dashboard stats timer stays disarmed until the panel opens so an
+        // idle closed shell still sleeps in epoll_wait(-1).
+        const stats_fd = darth_timer_create();
+        if (stats_fd < 0) return error.TimerFailed;
+        defer _ = close(stats_fd);
+        if (darth_epoll_add(ep_fd, stats_fd) != 0) return error.EpollAddFailed;
+        self.stats_timer = stats_fd;
 
         self.cfg = cfg_mod.reload();
         self.dnd = self.cfg.dnd;
@@ -339,10 +489,12 @@ pub const App = struct {
             var wl_ready = false;
             var sig_ready = false;
             var ctl_ready = false;
+            var stats_ready = false;
             const ready_count: usize = @intCast(n);
             for (fds[0..ready_count], evs[0..ready_count]) |fd, events| {
                 if (fd == wl_fd and (events & EV_READ) != 0) wl_ready = true;
                 if (fd == sig_fd) sig_ready = true;
+                if (fd == stats_fd) stats_ready = true;
                 if (server != null and fd == server.?.fd) ctl_ready = true;
             }
             if (wl_ready) {
@@ -363,14 +515,37 @@ pub const App = struct {
                 if (server) |*s| s.acceptAll(applyCommand, self);
             }
             if (self.quit) break;
+            if (stats_ready) {
+                darth_timer_drain(stats_fd);
+                if (self.panel.isOpen()) {
+                    self.data.sampleStats();
+                    self.data.revision +%= 1;
+                    _ = darth_timer_set(stats_fd, STATS_INTERVAL_MS);
+                }
+            }
             for (fds[0..ready_count]) |fd| {
-                if (fd == wl_fd or fd == sig_fd) continue;
+                if (fd == wl_fd or fd == sig_fd or fd == stats_fd) continue;
                 if (server != null and fd == server.?.fd) continue;
                 try self.data.dispatch(fd);
             }
         }
     }
 };
+
+test "stepMonth rolls across year boundaries and stays within 1..12" {
+    const next = stepMonth(2026, 12, 1);
+    try std.testing.expectEqual(@as(i32, 2027), next.year);
+    try std.testing.expectEqual(@as(u8, 1), next.month);
+    const prev = stepMonth(2026, 1, -1);
+    try std.testing.expectEqual(@as(i32, 2025), prev.year);
+    try std.testing.expectEqual(@as(u8, 12), prev.month);
+    for (1..13) |m| {
+        const forward = stepMonth(2026, @intCast(m), 1);
+        const backward = stepMonth(2026, @intCast(m), -1);
+        try std.testing.expect(forward.month >= 1 and forward.month <= 12);
+        try std.testing.expect(backward.month >= 1 and backward.month <= 12);
+    }
+}
 
 test "flushOutcome: success is ok, EAGAIN waits for writable, other errors are fatal" {
     try std.testing.expectEqual(FlushOutcome.ok, flushOutcome(0, false));

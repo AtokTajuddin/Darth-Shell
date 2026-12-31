@@ -108,6 +108,16 @@ int darth_timer_arm(int fd, unsigned retry_ms) {
     return timerfd_settime(fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &timer, NULL);
 }
 
+/* Relative one-shot timer in ms; ms == 0 disarms any pending expiration. */
+int darth_timer_set(int fd, unsigned ms) {
+    struct itimerspec timer = {0};
+    if (ms > 0) {
+        timer.it_value.tv_sec = ms / 1000;
+        timer.it_value.tv_nsec = (long)(ms % 1000) * 1000000L;
+    }
+    return timerfd_settime(fd, 0, &timer, NULL);
+}
+
 void darth_timer_drain(int fd) {
     uint64_t expirations;
     while (read(fd, &expirations, sizeof(expirations)) < 0 && errno == EINTR) {}

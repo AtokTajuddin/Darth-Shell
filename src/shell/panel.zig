@@ -4,10 +4,9 @@ const wl = @import("../wl/protocols.zig");
 const shm = @import("../wl/shm.zig");
 const rect = @import("../render/rect.zig");
 const bar = @import("bar.zig");
+const dashboard = @import("dashboard.zig");
 const live = @import("../services/live.zig");
 const config = @import("../config.zig");
-
-extern "c" fn darth_text(font: *live.Font, pixels: ?[*]u32, stride: c_int, height: c_int, left: c_int, width: c_int, text: [*]const u8, len: c_int, color: u32) c_int;
 
 pub const RADIUS: u32 = 24;
 pub const MARGIN_TOP: i32 = 62;
@@ -87,6 +86,7 @@ pub const Panel = struct {
     width: u32 = 0,
     height: u32 = 0,
     rendered: bool = false,
+    last_revision: usize = 0,
 
     const Configure = struct { serial: u32, width: u32, height: u32 };
 
@@ -143,10 +143,11 @@ pub const Panel = struct {
         for (&self.frames) |*frame| try frame.init(pool, size);
     }
 
-    /// Draws once after show and after each configure; returns early while a frame is pending.
-    pub fn render(self: *Panel, globals: *const client.Globals, info: *const live.Info) !void {
+    /// Redraws on configure, first paint or a newer data revision; returns
+    /// early while a frame callback is pending.
+    pub fn render(self: *Panel, globals: *const client.Globals, font: *live.Font, model: *const dashboard.Model, revision: usize) !void {
         if (self.layer == null or self.surface == null) return;
-        if (self.pending == null and (self.frames[0].buffer.w == 0 or self.rendered)) return;
+        if (self.pending == null and (self.frames[0].buffer.w == 0 or (self.rendered and self.last_revision == revision))) return;
         if (self.frame_cb != null) return;
         if (self.pending) |cfg| {
             const w = if (cfg.width > 0) cfg.width else self.width;
@@ -157,7 +158,7 @@ pub const Panel = struct {
         for (&self.frames) |*frame| {
             if (!shm.canCommit(&frame.buffer)) continue;
             const size = bar.BarSize{ .w = frame.buffer.w, .h = frame.buffer.h };
-            draw(&frame.canvas, info);
+            draw(&frame.canvas, font, model);
             const cb = wl.darth_surface_frame(self.surface.?) orelse return error.FrameFailed;
             errdefer wl.wl_proxy_destroy(@ptrCast(cb));
             if (wl.wl_proxy_add_listener(@ptrCast(cb), @ptrCast(&callback_listener), self) != 0) return error.ListenerFailed;
@@ -175,6 +176,7 @@ pub const Panel = struct {
             frame.buffer.busy = true;
             self.pending = null;
             self.rendered = true;
+            self.last_revision = revision;
             return;
         }
     }
@@ -183,34 +185,15 @@ pub const Panel = struct {
 const layer_listener = LayerListener{ .configure = Panel.onConfigure, .closed = Panel.onClosed };
 const callback_listener = CallbackListener{ .done = Panel.onFrameDone };
 
-/// Draws the panel placeholder: one rounded glass surface plus two labels.
-/// The dashboard renderer replaces drawContent() in the next round.
-pub fn draw(canvas: *rect.Canvas, info: *const live.Info) void {
+/// Paints the glass card and delegates the content to the dashboard renderer.
+pub fn draw(canvas: *rect.Canvas, font: *live.Font, model: *const dashboard.Model) void {
     rect.fill(canvas.pixels(), canvas.w, canvas.h, 0);
     if (canvas.w < 2 or canvas.h < 2) return;
     if (canvas.w > 2 and canvas.h > 2 and RADIUS > 1) {
         rect.roundedRect(canvas, 1, 1, canvas.w - 2, canvas.h - 2, RADIUS - 1, .primary);
     }
     rect.roundedRectBorder(canvas, 0, 0, canvas.w, canvas.h, RADIUS, 1, .secondary);
-    drawContent(canvas, info);
-}
-
-fn drawContent(canvas: *rect.Canvas, info: *const live.Info) void {
-    const font = info.font orelse return;
-    const title_top = if (canvas.h / 2 > 60) canvas.h / 2 - 60 else 0;
-    drawCentered(canvas, font, title_top, 80, "Dashboard", 0xffeef0f6);
-    if (canvas.h > 120) drawCentered(canvas, font, canvas.h / 2 + 16, 32, "Esc to close", 0xff85899a);
-}
-
-fn drawCentered(c: *rect.Canvas, font: *live.Font, top: u32, region_h: u32, text: []const u8, color: u32) void {
-    if (top >= c.h) return;
-    const rh = @min(region_h, c.h - top);
-    if (rh == 0) return;
-    const measured = darth_text(font, null, @intCast(c.w), @intCast(rh), 0, @intCast(c.w), text.ptr, @intCast(text.len), color);
-    if (measured <= 0) return;
-    const left: c_int = @intCast(@max(@divTrunc(@as(i32, @intCast(c.w)) - measured, 2), 0));
-    const pixels: [*]u32 = c.pixels().ptr + @as(usize, top) * @as(usize, c.w);
-    _ = darth_text(font, pixels, @intCast(c.w), @intCast(rh), left, @intCast(@as(i32, @intCast(c.w)) - left), text.ptr, @intCast(text.len), color);
+    dashboard.draw(canvas, font, model);
 }
 
 test "decodeKey maps bytes from shim into panel keys" {

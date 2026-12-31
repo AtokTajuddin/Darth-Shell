@@ -131,7 +131,4 @@ test "sample reads live system values" {
     if (@as(u64, second.ram_total_kb) == 0) return error.TestUnexpectedResult;
     if (second.ram_used_kb > second.ram_total_kb) return error.TestUnexpectedResult;
     if (second.disk_pct > 100 or second.cpu_pct > 100) return error.TestUnexpectedResult;
-    std.debug.print("stats sample: cpu={d}% ram={d}/{d} kB disk={d}% rx={d} B/s tx={d} B/s\n", .{
-        second.cpu_pct, second.ram_used_kb, second.ram_total_kb, second.disk_pct, second.net_rx_bps, second.net_tx_bps,
-    });
 }
