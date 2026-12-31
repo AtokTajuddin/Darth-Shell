@@ -37,8 +37,10 @@ pub fn build(b: *std.Build) void {
         "zig-out/proto/xdg-shell-private-code.c",
         "zig-out/proto/wlr-layer-shell-unstable-v1-private-code.c",
         "src/wl/shim.c",
+        "src/render/pixman_shim.c",
     }, .flags = &.{} });
     mod.linkSystemLibrary("wayland-client", .{});
+    mod.linkSystemLibrary("pixman-1", .{});
 
     const exe = b.addExecutable(.{ .name = "darth", .root_module = mod });
     for (gens) |g| exe.step.dependOn(&g.step);

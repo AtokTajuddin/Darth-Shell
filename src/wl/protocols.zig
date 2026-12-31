@@ -51,6 +51,8 @@ pub extern "c" fn darth_registry_bind(r: *wl_registry, name: u32, iface: *const 
 pub extern "c" fn darth_compositor_create_surface(c: *wl_compositor) ?*wl_surface;
 pub extern "c" fn darth_shm_create_pool(shm: *wl_shm, fd: c_int, size: i32) ?*wl_shm_pool;
 pub extern "c" fn darth_shm_pool_create_buffer(pool: *wl_shm_pool, offset: i32, width: i32, height: i32, stride: i32, format: u32) ?*wl_buffer;
+pub extern "c" fn darth_shm_pool_destroy(p: *wl_shm_pool) void;
+pub extern "c" fn darth_buffer_destroy(b: *wl_buffer) void;
 pub extern "c" fn darth_surface_attach(s: *wl_surface, b: ?*wl_buffer, x: i32, y: i32) void;
 pub extern "c" fn darth_surface_damage_buffer(s: *wl_surface, x: i32, y: i32, w: i32, h: i32) void;
 pub extern "c" fn darth_surface_commit(s: *wl_surface) void;

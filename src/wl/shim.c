@@ -41,6 +41,8 @@ struct wl_callback *darth_surface_frame(struct wl_surface *s) {
 struct wl_proxy *darth_layer_shell_get_surface(struct wl_proxy *shell, struct wl_surface *s, struct wl_output *o, uint32_t layer, const char *namespace) {
     return (struct wl_proxy *)zwlr_layer_shell_v1_get_layer_surface((struct zwlr_layer_shell_v1 *)shell, s, o, layer, namespace);
 }
+void darth_shm_pool_destroy(struct wl_shm_pool *p) { wl_shm_pool_destroy(p); }
+void darth_buffer_destroy(struct wl_buffer *b) { wl_buffer_destroy(b); }
 void darth_layer_surface_set_size(struct wl_proxy *ls, uint32_t w, uint32_t h) {
     zwlr_layer_surface_v1_set_size((struct zwlr_layer_surface_v1 *)ls, w, h);
 }

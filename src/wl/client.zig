@@ -45,12 +45,14 @@ fn bind(registry: *p.wl_registry, name: u32, iface: *const p.WlInterface, versio
     return p.darth_registry_bind(registry, name, iface, version);
 }
 
-const Collector = struct {
+/// Heap-allocated so listener callbacks keep stable pointers into it.
+pub const Session = struct {
+    display: *p.wl_display,
     g: Globals = .{},
     output_states: [MAX_OUTPUTS]OutputState = @splat(OutputState{}),
 
     fn global(data: ?*anyopaque, registry_opt: ?*p.wl_registry, name: u32, iface: [*:0]const u8, version: u32) callconv(.c) void {
-        const self: *Collector = @ptrCast(@alignCast(data.?));
+        const self: *Session = @ptrCast(@alignCast(data.?));
         const registry = registry_opt.?;
         const iface_name = std.mem.span(iface);
         if (std.mem.eql(u8, iface_name, "wl_compositor")) {
@@ -141,29 +143,32 @@ const Collector = struct {
     }
 };
 
-const registry_listener = RegistryListener{ .global = Collector.global, .global_remove = Collector.globalRemove };
+const registry_listener = RegistryListener{ .global = Session.global, .global_remove = Session.globalRemove };
 const output_listener = OutputListener{
-    .geometry = Collector.onGeometry,
-    .mode = Collector.onMode,
-    .done = Collector.onDone,
-    .scale = Collector.onScale,
-    .name = Collector.onName,
-    .description = Collector.onDescription,
+    .geometry = Session.onGeometry,
+    .mode = Session.onMode,
+    .done = Session.onDone,
+    .scale = Session.onScale,
+    .name = Session.onName,
+    .description = Session.onDescription,
 };
 
 pub fn connect() !*p.wl_display {
     return p.wl_display_connect(null) orelse error.WaylandConnectFailed;
 }
 
-pub fn collectGlobals(display: *p.wl_display) !Globals {
-    var collector: Collector = .{};
+pub fn connectSession() !*Session {
+    const display = try connect();
+    errdefer p.wl_display_disconnect(display);
+    const session = try std.heap.page_allocator.create(Session);
+    session.* = .{ .display = display };
     const reg_proxy = p.darth_display_get_registry(display) orelse return error.RegistryFailed;
     const registry: *p.wl_registry = @ptrCast(reg_proxy);
-    _ = p.wl_proxy_add_listener(@ptrCast(registry), @ptrCast(&registry_listener), &collector);
+    _ = p.wl_proxy_add_listener(@ptrCast(registry), @ptrCast(&registry_listener), session);
     if (p.wl_display_roundtrip(display) < 0) return error.RoundtripFailed;
     if (p.wl_display_roundtrip(display) < 0) return error.RoundtripFailed;
-    if (collector.g.compositor == null or collector.g.shm == null or collector.g.layer_shell == null) {
+    if (session.g.compositor == null or session.g.shm == null or session.g.layer_shell == null) {
         return error.MissingRequiredGlobals;
     }
-    return collector.g;
+    return session;
 }
