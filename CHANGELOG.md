@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **M3 launcher and OSD**
+  - XDG desktop application index (recursive `.desktop` scan, Hidden/NoDisplay/Type filtering, field-code cleaning, bounded 512-entry store) with direct `fork`/`execvp` launch and ranked search (`prefix` before `substring`).
+  - Keyboard-first launcher overlay (`darth-launcher`, full output minus bar, dim backdrop, glass search/results cards): type to filter, Up/Down to move, Enter to run, Esc or click-outside to close, click a row to run.
+  - `darth toggle launcher` control command and CLI.
+  - Volume OSD overlay (`darth-osd`, click-through, bottom center pill): speaker/muted/brightness icons, accent fill track, percentage or Muted/Unavailable label, auto-hide after 1.5 s.
+  - Native PipeWire default-sink volume stepping (`darth_audio_step`) and mute toggling (`darth_audio_toggle_mute`); CLI `darth volume up|down|mute` and preview `darth osd volume <0-100>`.
 - **M2 dashboard and control**
   - Interactive overlay dashboard panel (`darth-panel`, layer OVERLAY): clock/date, quick tiles, volume bar, monthly calendar with prev/next navigation, live CPU/RAM/disk/network stats, notifications list with DND and dismiss.
   - Notification daemon implementing `org.freedesktop.Notifications` over sd-bus (Notify, CloseNotification, GetCapabilities, GetServerInformation, NotificationClosed/ActionInvoked signals, replaces_id, urgency, actions, expiry, DND) with bounded storage (64 entries).
