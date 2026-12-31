@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-c9b8ff.svg)](LICENSE)
 [![Zig 0.17.1](https://img.shields.io/badge/zig-0.17.1-f7a41d.svg)](https://ziglang.org/download/)
 [![Wayland](https://img.shields.io/badge/wayland-layer--shell-1a7fb5.svg)](https://wayland.freedesktop.org/)
-[![Milestone: M1](https://img.shields.io/badge/milestone-M1%20bar-8b5cf6.svg)](#roadmap)
+[![Milestone: M2](https://img.shields.io/badge/milestone-M2%20dashboard-8b5cf6.svg)](#roadmap)
 
 [Overview](#overview) · [Screenshots](#screenshots) · [Roadmap](#roadmap) · [Build](#build-from-source) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
 
@@ -50,9 +50,9 @@ The visual language is **Quiet Glass**: floating dark-glass islands, a 1 px hair
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0** Foundation | Zig 0.17.1 toolchain, vendored Wayland protocols + scanner codegen, layer-shell bar with three glass islands, epoll loop + signalfd, virtual headless test harness | Done |
-| **M1** Bar | pixman/FreeType/HarfBuzz text, mango adapter (`mmsg watch`), tag pills, focused window title, clock, status indicators, bounded glyph cache | Active |
-| **M2** Dashboard | Unified DMS x Caelestia panel: quick tiles, volume/brightness sliders, media card, calendar, system stats, notifications + DND; `config.zon` + `palette.json` with live reload | Planned |
-| **M3** Launcher + OSD + Dock | `.desktop` scan and exec, keyboard-first launcher, volume/brightness OSD, dock with running indicators | Planned |
+| **M1** Bar | pixman/FreeType/HarfBuzz text, mango adapter (`mmsg watch`), tag pills, focused window title, clock, status indicators, bounded glyph cache | Done |
+| **M2** Dashboard | Interactive overlay panel: quick tiles, volume bar, calendar with month navigation, live CPU/RAM/disk/network stats, notifications daemon (`org.freedesktop.Notifications`) with DND and dismiss; control socket + CLI and `config.zon` + `palette.json` | Done |
+| **M3** Launcher + OSD + Dock | `.desktop` scan and exec, keyboard-first launcher, volume/brightness OSD, dock with running indicators | Active |
 | **M4** System integration | SNI tray, MPRIS, session lock (`ext-session-lock` + PAM), clipboard history, HiDPI/multi-monitor polish, 24 h soak | Planned |
 | **M5** Settings (Shell + OS) | Full DMS-style settings panel: Shell pages (Appearance, Bar, Dashboard, Dock, Notifications, Launcher, OSD & Media, Lock screen, Shortcuts, About) and System pages (Display, Network, Bluetooth, Audio, Power, Theme & Fonts, Keyboard, Default apps, Session) backed by D-Bus/PipeWire providers | Planned |
 
@@ -87,6 +87,28 @@ Live tests **must never run on the primary desktop session**. Use the headless h
 ./tests/clean_exit.sh ./zig-out/bin/darth     # SIGTERM -> exit 0, layer "darth" present
 ./scripts/soak.sh <pid> 60 1 /tmp/darth-soak.csv
 ```
+
+## Daily usage
+
+Run `darth` inside a mango session (it also autostarts simply by adding it to the compositor startup commands). The shell listens on `$XDG_RUNTIME_DIR/darth.sock` and ships a small CLI for compositor keybindings:
+
+```sh
+darth toggle dashboard     # open/close the dashboard panel (Esc or "darth close" closes it)
+darth dnd toggle           # toggle Do Not Disturb for notifications
+darth reload               # re-read ~/.config/darth/config.zon and palette.json
+darth quit                 # stop the running shell cleanly
+```
+
+Example mango bindings:
+
+```
+bind=SUPER,d,spawn,darth toggle dashboard
+bind=SUPER,n,spawn,darth dnd toggle
+```
+
+Configuration lives in `~/.config/darth/config.zon` (Zig Object Notation; all fields optional — `dashboard_width`, `dashboard_height`, `dnd`, `accent = "#c9b8ff"`) and an optional `~/.config/darth/palette.json` (`{"accent":"#RRGGBB"}`), which overrides the accent color. Malformed files fall back to defaults with a warning on stderr.
+
+The dashboard panel shows clock and date, quick tiles, a volume bar, a monthly calendar (Left/Right arrows change months), live CPU/RAM/disk/network statistics sampled every second while the panel is open, and the notification list with DND and dismiss buttons. Clicking a tag on the bar switches workspaces on the focused monitor.
 
 ## Repository layout
 

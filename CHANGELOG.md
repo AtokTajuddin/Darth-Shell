@@ -8,6 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **M2 dashboard and control**
+  - Interactive overlay dashboard panel (`darth-panel`, layer OVERLAY): clock/date, quick tiles, volume bar, monthly calendar with prev/next navigation, live CPU/RAM/disk/network stats, notifications list with DND and dismiss.
+  - Notification daemon implementing `org.freedesktop.Notifications` over sd-bus (Notify, CloseNotification, GetCapabilities, GetServerInformation, NotificationClosed/ActionInvoked signals, replaces_id, urgency, actions, expiry, DND) with bounded storage (64 entries).
+  - System stats sampler (`/proc/stat`, `/proc/meminfo`, `statvfs`, `/proc/net/dev`) sampled on a dedicated 1 s timer only while the dashboard is open.
+  - Control socket `$XDG_RUNTIME_DIR/darth.sock` and CLI: `darth toggle dashboard`, `darth dnd toggle`, `darth close`, `darth reload`, `darth quit`.
+  - `~/.config/darth/config.zon` + optional `palette.json` with defaults, warnings and reload.
+  - Pointer and xkbcommon keyboard input for the panel (Esc closes, Left/Right change month).
+- **M1 bar**
+  - Live MangoWC workspaces and focused window title via `mmsg watch`, clickable tags, clock/date, PipeWire volume, NetworkManager/Bluetooth/UPower status.
+  - FreeType/HarfBuzz text rendering with a fixed 256-entry glyph cache; double-buffered shm frames with safe resize and output hotplug handling; bar reserves space for tiled windows.
 - **M0 foundation**
   - Zig 0.17.1 build with `wayland-scanner` codegen from vendored `wayland.xml`, `xdg-shell.xml`, and `wlr-layer-shell-unstable-v1.xml`.
   - Thin C shim (`src/wl/shim.c`) over generated protocol headers, with Zig `extern` declarations (Zig 0.17 has no `@cImport`).
