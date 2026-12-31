@@ -7,7 +7,7 @@ Pemilik bertanya apakah handling IPC (compositor/adapter/D-Bus/PipeWire) perlu m
 
 ## Keputusan
 - **Semaphore/mutex bukan mekanisme IPC**; itu primitif sinkronisasi antar-thread. Darth Shell single-threaded, jadi tidak ada lock/semaphore di jalur data.
-- Semua IPC adalah **fd non-blocking** yang di-multiplex `poll()` (jumlah fd kecil, < ~20; epoll dipertimbangkan hanya bila fd membengkak).
+- Semua IPC adalah **fd non-blocking** yang di-multiplex **`epoll`** (`epoll_create1` + `epoll_ctl` sekali per fd + `epoll_wait`). Level-triggered (default) cukup: tiap fd ready di-drain sampai EAGAIN. epoll dipilih ketimbang `poll()` karena jumlah fd akan tumbuh (4 pipe adapter mango, fd sd-bus, PipeWire, timerfd, signalfd, polkit) dan `epoll_wait` hanya mengembalikan fd yang siap — biaya per wake tidak naik seiring fd.
 - Pola per iterasi loop: drain tiap fd sampai EAGAIN → update cache state → tandai dirty; render dijadwalkan lewat `wl_surface.frame` sehingga maksimal satu frame per vblank (16.6 ms @60Hz).
 - **D-Bus selalu async** (`sd_bus_call_async`/`sd_bus_send`, pending reply ditangani callback); tidak ada blocking call di main loop.
 - **Adapter child** (`mmsg watch`): pipe stdout, parser baris JSON inkremental; event cepat di-coalesce — sebelum render hanya nilai terakhir yang dipakai (mis. 10 perubahan tag beruntun = 1 render).
@@ -18,6 +18,7 @@ Pemilik bertanya apakah handling IPC (compositor/adapter/D-Bus/PipeWire) perlu m
 ## Alternatif yang ditolak
 - Semaphore per pesan: syscall + blocking tak perlu tanpa thread; menambah kompleksitas tanpa manfaat.
 - Queue polling periodik (mis. cek `mmsg` tiap 100 ms): wake boros dan menambah latensi/CPU idle.
+- `poll()`/`select()`: scan O(n) tiap wake; untuk < 10 fd memang cukup, tetapi epoll sama sederhananya (satu shim libc tipis) dan tidak perlu ditulis ulang saat fd bertambah.
 - D-Bus sinkron / blocking read: membekukan UI saat NetworkManager/BlueZ lambat.
 - Multi-thread penuh: kompleksitas sinkronisasi + RSS naik, melanggar target memori.
 

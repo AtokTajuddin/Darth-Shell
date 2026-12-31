@@ -77,11 +77,11 @@ darth-shell/
 | mango `mmsg` | `watch all-tags | focusing-client | all-clients | all-monitors`; `dispatch <func,...>` |
 
 ## 5. Model proses, event loop, memori
-- **Satu proses, satu thread.** Event loop `poll()` menyatukan fd: `wl_display`, sd-bus, PipeWire, pipe child adapter, timerfd (animasi/clock), signalfd.
+- **Satu proses, satu thread.** Event loop **`epoll`** (`epoll_create1`/`epoll_ctl`/`epoll_wait`, level-triggered) menyatukan fd: `wl_display`, sd-bus, PipeWire, pipe child adapter, timerfd (animasi/clock), signalfd. Tiap fd ready di-drain sampai EAGAIN sebelum kembali ke `epoll_wait`.
 - **Render on demand.** Damage → jadwalkan frame; `wl_surface.frame` callback untuk animasi; saat idle `poll` timeout -1 (nol wake).
 - **IPC & sinkronisasi.** Tanpa semaphore/mutex di hot path: semua IPC berbasis fd non-blocking dalam satu event loop. Tiap fd di-drain sampai EAGAIN → update cache state → tandai dirty; render paling banyak sekali per vblank (coalescing). Panggilan D-Bus selalu async (pending reply), tidak ada blocking call di main loop. Bila kelak ada thread pekerja (mis. decode gambar), wake-up memakai `eventfd` + ring SPSC, bukan semaphore per pesan.
 - **Alokasi.** Arena per-frame di-reset tiap frame; render path bebas alokasi heap; semua koleksi state berkapasitas tetap (notif history 100, clipboard 30).
-- **Cache terbatas.** Glyph atlas 1024×512 (LRU 512 entry), ikon 64, string intern table; semuanya punya batas atas sehingga RSS stabil.
+- **Cache terbatas.** Glyph atlas 1024×512 (LRU 512 entry), ikon 64, string intern table; semuanya punya batas atas sehingga RSS stabil. Kebijakan eviksi: **LRU** O(1) (intrusive doubly-linked list + hash map, kapasitas tetap) untuk glyph, hasil shaping teks, dan ikon; entri "hot" (ikon tray/dock yang selalu tampil) di-**pin** di daftar tetap sehingga tidak pernah tersapu (memberi manfaat LFU tanpa aging). **LFU/TinyLFU** (window LRU + main LFU dengan decay) baru dipertimbangkan jika profil hit-rate menunjukkan thrash — bukan default (YAGNI). Riwayat notifikasi/clipboard = ring FIFO, bukan LRU.
 - **Adapter sebagai child process.** `mmsg watch ...` di-spawn dan dibaca per-baris; jika mati, restart dengan backoff eksponensial (0.5s → 10s).
 - **Ketahanan.** D-Bus putus → reconnect backoff; compositor hilang → exit bersih; error fatal → log ring buffer + exit code.
 
