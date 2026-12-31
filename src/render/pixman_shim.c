@@ -16,8 +16,11 @@ pixman_image_t *darth_px_solid(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
 pixman_image_t *darth_px_mask(const uint8_t *m, int w, int h, int stride) {
     return pixman_image_create_bits(PIXMAN_a8, w, h, (uint32_t *)m, stride);
 }
-void darth_px_over(pixman_image_t *src, pixman_image_t *mask, pixman_image_t *dst, int x, int y, int w, int h) {
-    pixman_image_composite32(PIXMAN_OP_OVER, src, mask, dst, 0, 0, 0, 0, x, y, w, h);
+/* Composite a solid source through an a8 mask. The mask is full-buffer sized,
+ * so mask_x/mask_y address the same buffer pixel coordinates as dst_x/dst_y. */
+void darth_px_over(pixman_image_t *src, pixman_image_t *mask, pixman_image_t *dst,
+                   int mask_x, int mask_y, int dst_x, int dst_y, int w, int h) {
+    pixman_image_composite32(PIXMAN_OP_OVER, src, mask, dst, 0, 0, mask_x, mask_y, dst_x, dst_y, w, h);
 }
 void darth_px_unref(pixman_image_t *img) {
     pixman_image_unref(img);
