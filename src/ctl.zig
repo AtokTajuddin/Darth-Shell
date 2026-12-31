@@ -1,10 +1,11 @@
 const std = @import("std");
 
-pub const Command = enum { toggle_dashboard, close, reload, quit, dnd_toggle };
+pub const Command = enum { toggle_dashboard, toggle_launcher, close, reload, quit, dnd_toggle };
 
 pub fn parseCommand(line: []const u8) ?Command {
     const t = std.mem.trim(u8, line, " \t\r\n");
     if (std.mem.eql(u8, t, "toggle dashboard")) return .toggle_dashboard;
+    if (std.mem.eql(u8, t, "toggle launcher")) return .toggle_launcher;
     if (std.mem.eql(u8, t, "close")) return .close;
     if (std.mem.eql(u8, t, "reload")) return .reload;
     if (std.mem.eql(u8, t, "quit")) return .quit;
@@ -15,6 +16,7 @@ pub fn parseCommand(line: []const u8) ?Command {
 pub fn commandLine(cmd: Command) []const u8 {
     return switch (cmd) {
         .toggle_dashboard => "toggle dashboard\n",
+        .toggle_launcher => "toggle launcher\n",
         .close => "close\n",
         .reload => "reload\n",
         .quit => "quit\n",
@@ -173,6 +175,9 @@ pub fn probe() bool {
 test "parseCommand handles every command and ignores invalid lines" {
     try std.testing.expectEqual(@as(?Command, .toggle_dashboard), parseCommand("toggle dashboard"));
     try std.testing.expectEqual(@as(?Command, .toggle_dashboard), parseCommand("  toggle dashboard\r\n"));
+    try std.testing.expectEqual(@as(?Command, .toggle_launcher), parseCommand("toggle launcher"));
+    try std.testing.expectEqual(@as(?Command, .toggle_launcher), parseCommand("  toggle launcher\r\n"));
+    try std.testing.expectEqualStrings("toggle launcher\n", commandLine(.toggle_launcher));
     try std.testing.expectEqual(@as(?Command, .close), parseCommand("close"));
     try std.testing.expectEqual(@as(?Command, .reload), parseCommand("reload"));
     try std.testing.expectEqual(@as(?Command, .quit), parseCommand("quit"));

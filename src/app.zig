@@ -12,7 +12,10 @@ const cfg_mod = @import("config.zig");
 const ctl = @import("ctl.zig");
 const panel = @import("shell/panel.zig");
 const dashboard = @import("shell/dashboard.zig");
+const launcher = @import("shell/launcher.zig");
+const launcher_overlay = @import("shell/launcher_overlay.zig");
 const notify = @import("services/notify.zig");
+const apps = @import("services/apps.zig");
 
 extern "c" fn darth_epoll_create() c_int;
 extern "c" fn darth_epoll_add(epfd: c_int, fd: c_int) c_int;
@@ -177,6 +180,26 @@ fn flushOutcome(res: i32, eagain: bool) FlushOutcome {
 const STATS_INTERVAL_MS: u32 = 1000;
 /// Fixed notification storage for one dashboard model build.
 const MAX_NOTIFICATIONS: usize = 8;
+/// Fixed launcher query and result snapshot storage.
+const LAUNCHER_QUERY_BUF: usize = 128;
+const LAUNCHER_QUERY_MAX: usize = 127;
+const MAX_LAUNCHER_RESULTS: usize = 32;
+
+/// Appends one printable ASCII byte to the launcher query up to 127 bytes.
+pub fn appendLauncherQuery(buf: *[LAUNCHER_QUERY_BUF]u8, len: *usize, c: u8) bool {
+    if (c < 0x20 or c > 0x7e) return false;
+    if (len.* >= LAUNCHER_QUERY_MAX) return false;
+    buf[len.*] = c;
+    len.* += 1;
+    return true;
+}
+
+/// Drops the last query byte; returns false when the query is already empty.
+pub fn backspaceLauncherQuery(len: *usize) bool {
+    if (len.* == 0) return false;
+    len.* -= 1;
+    return true;
+}
 
 pub const MonthStep = struct { year: i32, month: u8 };
 
@@ -234,6 +257,13 @@ pub const App = struct {
     data: live.Live = .{},
     slots: [client.MAX_OUTPUTS]BarSurface = @splat(BarSurface{}),
     panel: panel.Panel = .{},
+    launcher: launcher_overlay.LauncherOverlay = .{},
+    apps: ?apps.Service = null,
+    launcher_query: [LAUNCHER_QUERY_BUF]u8 = undefined,
+    launcher_query_len: usize = 0,
+    launcher_results: [MAX_LAUNCHER_RESULTS]apps.App = undefined,
+    launcher_result_count: usize = 0,
+    launcher_selected: usize = 0,
     cfg: cfg_mod.Config = .{},
     dnd: bool = false,
     quit: bool = false,
@@ -247,6 +277,10 @@ pub const App = struct {
         const self: *App = @ptrCast(@alignCast(ctx));
         self.pointer_x = x;
         self.pointer_y = y;
+        if (self.launcher.isOpen() and self.launcher.layer != null and self.launcher.surface == surface) {
+            self.handleLauncherClick(x, y);
+            return;
+        }
         if (self.panel.isOpen() and self.panel.layer != null and self.panel.surface == surface) {
             self.handlePanelClick(x, y);
             return;
@@ -290,6 +324,24 @@ pub const App = struct {
         }
     }
 
+    fn handleLauncherClick(self: *App, x: i32, y: i32) void {
+        const w = if (self.launcher.frames[0].buffer.w != 0) self.launcher.frames[0].buffer.w else self.launcher.width;
+        const h = if (self.launcher.frames[0].buffer.h != 0) self.launcher.frames[0].buffer.h else self.launcher.height;
+        if (launcher.hit(w, h, x, y)) |slot| {
+            const start = launcher.windowStart(self.launcher_selected, self.launcher_result_count);
+            const index = start + slot;
+            if (index < self.launcher_result_count) {
+                self.launcher_selected = index;
+                self.launchSelected();
+                return;
+            }
+        }
+        if (!launcher_overlay.insideCards(w, h, self.launcher_result_count, x, y)) {
+            self.closeLauncher();
+            self.data.revision +%= 1;
+        }
+    }
+
     fn onMotion(ctx: *anyopaque, surface: *wl.wl_surface, x: i32, y: i32) callconv(.c) void {
         _ = surface;
         const self: *App = @ptrCast(@alignCast(ctx));
@@ -299,6 +351,10 @@ pub const App = struct {
 
     fn onKey(ctx: *anyopaque, raw: u32) callconv(.c) void {
         const self: *App = @ptrCast(@alignCast(ctx));
+        if (self.launcher.isOpen()) {
+            self.handleLauncherKey(raw);
+            return;
+        }
         if (!self.panel.isOpen()) return;
         const key = panel.decodeKey(raw) orelse return;
         switch (key) {
@@ -309,8 +365,47 @@ pub const App = struct {
         }
     }
 
+    fn handleLauncherKey(self: *App, raw: u32) void {
+        const key = panel.decodeKey(raw) orelse return;
+        switch (key) {
+            .char => |c| {
+                if (appendLauncherQuery(&self.launcher_query, &self.launcher_query_len, c)) {
+                    self.refreshLauncherResults();
+                    self.data.revision +%= 1;
+                }
+            },
+            .backspace => {
+                if (backspaceLauncherQuery(&self.launcher_query_len)) {
+                    self.refreshLauncherResults();
+                    self.data.revision +%= 1;
+                }
+            },
+            .up => {
+                const next = launcher.moveSelection(self.launcher_selected, self.launcher_result_count, -1);
+                if (next != self.launcher_selected) {
+                    self.launcher_selected = next;
+                    self.data.revision +%= 1;
+                }
+            },
+            .down => {
+                const next = launcher.moveSelection(self.launcher_selected, self.launcher_result_count, 1);
+                if (next != self.launcher_selected) {
+                    self.launcher_selected = next;
+                    self.data.revision +%= 1;
+                }
+            },
+            .enter => self.launchSelected(),
+            .escape => {
+                self.closeLauncher();
+                self.data.revision +%= 1;
+            },
+            .tab, .left, .right => {},
+        }
+    }
+
     fn openPanel(self: *App) void {
         if (self.panel.isOpen()) return;
+        self.closeLauncher();
         self.panel.show(&self.session.g, &self.cfg) catch |err| {
             std.debug.print("darth: panel: {s}\n", .{@errorName(err)});
             self.panel.deinit();
@@ -329,6 +424,62 @@ pub const App = struct {
         if (!self.panel.isOpen()) return;
         if (self.stats_timer >= 0) _ = darth_timer_set(self.stats_timer, 0);
         self.panel.deinit();
+    }
+
+    fn launcherOutputSize(self: *const App) bar.BarSize {
+        const session = self.session;
+        for (0..client.MAX_OUTPUTS) |i| {
+            if (session.g.outputs[i] == null) continue;
+            const st = session.output_states[i];
+            if (st.width > 0 and st.height > 0) {
+                return .{ .w = @intCast(st.width), .h = @intCast(st.height) };
+            }
+        }
+        return .{ .w = 1280, .h = 720 };
+    }
+
+    fn openLauncher(self: *App) void {
+        if (self.launcher.isOpen()) return;
+        self.closePanel();
+        self.launcher_query_len = 0;
+        self.launcher_selected = 0;
+        self.refreshLauncherResults();
+        const size = self.launcherOutputSize();
+        self.launcher.show(&self.session.g, size.w, size.h) catch |err| {
+            std.debug.print("darth: launcher: {s}\n", .{@errorName(err)});
+            self.launcher.deinit();
+            return;
+        };
+        self.data.revision +%= 1;
+    }
+
+    fn closeLauncher(self: *App) void {
+        if (!self.launcher.isOpen()) return;
+        self.launcher.deinit();
+    }
+
+    fn refreshLauncherResults(self: *App) void {
+        const svc = if (self.apps) |*s| s else {
+            self.launcher_result_count = 0;
+            self.launcher_selected = launcher.clampSelected(self.launcher_selected, 0);
+            return;
+        };
+        self.launcher_result_count = apps.filter(svc, self.launcher_query[0..self.launcher_query_len], self.launcher_results[0..], MAX_LAUNCHER_RESULTS);
+        self.launcher_selected = launcher.clampSelected(self.launcher_selected, self.launcher_result_count);
+    }
+
+    fn launchSelected(self: *App) void {
+        if (self.apps) |*svc| {
+            const count = self.launcher_result_count;
+            if (count > 0) {
+                const index = launcher.clampSelected(self.launcher_selected, count);
+                svc.launch(self.launcher_results[index].id) catch |err| {
+                    std.debug.print("darth: launch: {s}\n", .{@errorName(err)});
+                };
+            }
+        }
+        self.closeLauncher();
+        self.data.revision +%= 1;
     }
 
     fn shiftMonth(self: *App, delta: i32) void {
@@ -369,16 +520,33 @@ pub const App = struct {
         const self: *App = @ptrCast(@alignCast(ctx));
         switch (cmd) {
             .toggle_dashboard => if (self.panel.isOpen()) self.closePanel() else self.openPanel(),
-            .close => self.closePanel(),
+            .toggle_launcher => {
+                if (self.launcher.isOpen()) {
+                    self.closeLauncher();
+                    self.data.revision +%= 1;
+                } else {
+                    self.openLauncher();
+                }
+            },
+            .close => {
+                self.closeLauncher();
+                self.closePanel();
+            },
             .reload => {
+                self.closeLauncher();
                 self.closePanel();
                 self.cfg = cfg_mod.reload();
+                if (self.apps) |*svc| _ = svc.reload();
                 // Reload re-applies the config DND value, overriding a runtime toggle.
                 self.data.setDnd(self.cfg.dnd);
                 self.dnd = self.cfg.dnd;
                 self.data.revision +%= 1;
             },
-            .quit => self.quit = true,
+            .quit => {
+                self.closeLauncher();
+                self.closePanel();
+                self.quit = true;
+            },
             .dnd_toggle => {
                 self.data.setDnd(!self.data.dnd());
                 self.dnd = self.data.dnd();
@@ -392,7 +560,7 @@ pub const App = struct {
         const session = self.session;
         if (session.seat) |seat| {
             wl.darth_seat_input(seat, self, onClick, onMotion, onKey);
-            wl.darth_seat_enable_keyboard(seat, @intFromBool(self.panel.isOpen()));
+            wl.darth_seat_enable_keyboard(seat, @intFromBool(self.panel.isOpen() or self.launcher.isOpen()));
         }
         for (&self.slots, 0..) |*slot, i| {
             const name = session.output_names[i];
@@ -410,9 +578,29 @@ pub const App = struct {
                 try self.panel.render(&session.g, font, &model, self.data.revision);
             }
         }
+        if (self.launcher.isOpen()) {
+            if (self.data.info.font) |font| {
+                var items: [MAX_LAUNCHER_RESULTS]launcher.Item = undefined;
+                const count = @min(self.launcher_result_count, MAX_LAUNCHER_RESULTS);
+                for (self.launcher_results[0..count], 0..) |*app, i| {
+                    items[i] = .{
+                        .name = apps.text(&app.name),
+                        .comment = apps.text(&app.comment),
+                    };
+                }
+                const model = launcher.Model{
+                    .query = self.launcher_query[0..self.launcher_query_len],
+                    .items = items[0..count],
+                    .selected = launcher.clampSelected(self.launcher_selected, count),
+                    .accent = self.cfg.accent,
+                };
+                try self.launcher.render(&session.g, font, &model, self.data.revision);
+            }
+        }
     }
 
     pub fn cleanup(self: *App) void {
+        self.launcher.deinit();
         self.panel.deinit();
         for (&self.slots) |*slot| slot.deinit();
     }
@@ -440,6 +628,12 @@ pub const App = struct {
 
         self.cfg = cfg_mod.reload();
         self.dnd = self.cfg.dnd;
+        // Application index is optional: without it the launcher shows empty results.
+        self.apps = apps.Service.create();
+        defer {
+            if (self.apps) |*svc| svc.destroy();
+            self.apps = null;
+        }
         var server: ?ctl.Server = null;
         defer {
             if (server) |*s| s.deinit();
@@ -506,7 +700,10 @@ pub const App = struct {
             }
             if (sig_ready) {
                 const seen = darth_signalfd_drain(sig_fd);
-                if (seen & 4 != 0) self.data.watch.reap();
+                if (seen & 4 != 0) {
+                    self.data.watch.reap();
+                    if (self.apps) |*svc| _ = svc.reap();
+                }
                 if (seen < 0) return error.SignalReadFailed;
                 if (seen & 3 != 0) break;
             }
@@ -574,6 +771,32 @@ test "busy buffers defer same-size work but cannot block a resize" {
     // An oversized configure reaches size validation before any Wayland call.
     BarSurface.onConfigure(&slot, null, 2, 0xffffffff, 36);
     try std.testing.expectError(error.BufferTooLarge, slot.renderPending(&globals, .{ .width = 1280 }, &.{}));
+}
+
+test "launcher query helpers append printable bytes, backspace and cap at 127" {
+    var buf: [LAUNCHER_QUERY_BUF]u8 = undefined;
+    var len: usize = 0;
+    try std.testing.expect(appendLauncherQuery(&buf, &len, 't'));
+    try std.testing.expect(appendLauncherQuery(&buf, &len, 'e'));
+    try std.testing.expect(appendLauncherQuery(&buf, &len, 'r'));
+    try std.testing.expect(appendLauncherQuery(&buf, &len, 'm'));
+    try std.testing.expectEqualStrings("term", buf[0..len]);
+    try std.testing.expect(!appendLauncherQuery(&buf, &len, 0x1b));
+    try std.testing.expect(!appendLauncherQuery(&buf, &len, 0x7f));
+    try std.testing.expectEqual(@as(usize, 4), len);
+    try std.testing.expect(backspaceLauncherQuery(&len));
+    try std.testing.expectEqualStrings("ter", buf[0..len]);
+    while (backspaceLauncherQuery(&len)) {}
+    try std.testing.expectEqual(@as(usize, 0), len);
+    try std.testing.expect(!backspaceLauncherQuery(&len));
+
+    var i: usize = 0;
+    while (i < 200) : (i += 1) {
+        const ok = appendLauncherQuery(&buf, &len, 'a');
+        try std.testing.expectEqual(i < LAUNCHER_QUERY_MAX, ok);
+    }
+    try std.testing.expectEqual(@as(usize, LAUNCHER_QUERY_MAX), len);
+    try std.testing.expect(len < buf.len);
 }
 
 test "a closed layer stays closed until its output changes" {

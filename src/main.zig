@@ -15,6 +15,7 @@ fn parseCli(args: []const [*:0]const u8) ?ctl.Command {
         const a1 = std.mem.span(args[1]);
         const a2 = std.mem.span(args[2]);
         if (std.mem.eql(u8, a1, "toggle") and std.mem.eql(u8, a2, "dashboard")) return .toggle_dashboard;
+        if (std.mem.eql(u8, a1, "toggle") and std.mem.eql(u8, a2, "launcher")) return .toggle_launcher;
         if (std.mem.eql(u8, a1, "dnd") and std.mem.eql(u8, a2, "toggle")) return .dnd_toggle;
         return null;
     }
@@ -53,7 +54,7 @@ pub fn main(init: std.process.Init) !void {
             };
             return;
         }
-        print(2, "usage: darth [--version|--probe|toggle dashboard|close|reload|quit|dnd toggle]\n");
+        print(2, "usage: darth [--version|--probe|toggle dashboard|toggle launcher|close|reload|quit|dnd toggle]\n");
         std.process.exit(1);
     }
     if (ctl.probe()) {
@@ -78,6 +79,9 @@ test {
     _ = @import("shell/layout.zig");
     _ = @import("shell/bar.zig");
     _ = @import("shell/panel.zig");
+    _ = @import("shell/launcher.zig");
+    _ = @import("shell/launcher_overlay.zig");
+    _ = @import("services/apps.zig");
     _ = @import("config.zig");
     _ = @import("ctl.zig");
     _ = @import("app.zig");
