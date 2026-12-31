@@ -185,11 +185,14 @@ test "parseCommand handles every command and ignores invalid lines" {
 
 test "socketPath uses XDG_RUNTIME_DIR and falls back to /tmp" {
     var buf: [256]u8 = undefined;
+    const original = getenv("XDG_RUNTIME_DIR");
     _ = setenv("XDG_RUNTIME_DIR", "/run/user/1000", 1);
     try std.testing.expectEqualStrings("/run/user/1000/darth.sock", socketPath(&buf));
     _ = setenv("XDG_RUNTIME_DIR", "", 1);
     const fallback = socketPath(&buf);
     try std.testing.expect(std.mem.startsWith(u8, fallback, "/tmp/darth-"));
     try std.testing.expect(std.mem.endsWith(u8, fallback, ".sock"));
-    _ = unsetenv("XDG_RUNTIME_DIR");
+    // Restore via setenv: unsetenv leaves a null slot in environ, which
+    // later std.debug.print calls (Io.Threaded.Environ.scan) cannot handle.
+    _ = setenv("XDG_RUNTIME_DIR", original orelse "", 1);
 }
